@@ -1,0 +1,20 @@
+2026-02-24 14:16:55 | IP: 185.220.101.45 | Level: 12 | Reason: Multiple authentication failures followed by a success - possible brute force attack
+2026-02-24 14:17:02 | IP: 198.51.100.78 | Level: 10 | Reason: SQL injection attempt detected in web request
+2026-02-24 14:17:09 | IP: 192.168.1.20 | Level: 12 | Reason: Rootkit detected: hidden process found on system
+2026-02-24 14:17:15 | IP: 203.0.113.92 | Level: 7 | Reason: Unknown problem somewhere in the system - possible attack
+2026-02-24 14:17:21 | IP: 91.240.118.172 | Level: 9 | Reason: Attempt to login using a denied user
+2026-02-24 14:17:28 | IP: 45.142.212.100 | Level: 9 | Reason: XSS attack attempt detected in web request
+2026-02-24 14:17:41 | IP: 77.88.55.66 | Level: 11 | Reason: Malware detected: trojan signature found in uploaded file
+2026-02-24 14:17:48 | IP: 104.244.74.51 | Level: 8 | Reason: Shellshock attack attempt detected
+2026-02-24 14:17:54 | IP: 193.32.162.157 | Level: 6 | Reason: SSH insecure connection attempt (scan)
+2026-02-24 14:18:01 | IP: 192.168.1.30 | Level: 9 | Reason: Ransomware behaviour detected: mass file encryption started
+2026-02-24 14:18:14 | IP: 185.156.73.21 | Level: 10 | Reason: Remote code execution attempt via file upload
+2026-02-24 14:18:27 | IP: 192.168.1.20 | Level: 12 | Reason: Critical: Data exfiltration detected - large outbound transfer to suspicious IP
+2026-02-24 14:18:33 | IP: 45.33.32.156 | Level: 8 | Reason: Port scan detected - multiple ports probed in short time
+2026-02-24 14:18:46 | IP: 5.188.206.26 | Level: 11 | Reason: Directory traversal attack detected
+2026-02-24 14:18:53 | IP: 179.60.150.34 | Level: 6 | Reason: Multiple failed logins on the same account
+2026-02-24 14:19:00 | IP: 192.168.1.20 | Level: 13 | Reason: Critical: Privilege escalation via kernel exploit detected
+2026-02-24 14:35:13 | IP: 192.168.1.30 | Level: 9 | Reason: Ransomware behaviour detected: mass file encryption started
+2026-02-24 14:44:07 | IP: 198.51.100.78 | Level: 10 | Reason: SQL injection attempt detected
+2026-02-24 14:45:53 | IP: 198.51.100.78 | Level: 10 | Reason: SQL injection attempt detected
+2026-02-24 14:48:59 | IP: 192.168.1.20 | Level: 13 | Reason: Critical: Privilege escalation via kernel exploit detected
