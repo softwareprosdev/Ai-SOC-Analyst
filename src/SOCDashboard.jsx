@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { Shield, AlertTriangle, CheckCircle, Wifi, WifiOff, GlobeX, Clock, OctagonAlert, BrainCircuit } from "lucide-react";
+import { Shield, AlertTriangle, CheckCircle, Wifi, WifiOff, GlobeX, Clock, OctagonAlert, BrainCircuit, XCircle, ArrowLeft } from "lucide-react";
 
-// ─────────────────────────────────────────────
+
 //  CONFIG — point this at your Python bridge
-// ─────────────────────────────────────────────
+
 const DEFAULT_HOST = "localhost";
 const DEFAULT_PORT = "8765";          // must match WS_PORT in your Python script
 const BLOCK_THRESHOLD = 6;           // Wazuh level >= this → marked as blocked
@@ -27,6 +27,7 @@ export default function SOCDashboard() {
   const [filter, setFilter]     = useState("all");
   const [wsError, setWsError]   = useState("");
   const wsRef = useRef(null);
+  const [view, setView] = useState("dashboard");
 
   // ── Stats ──
   const stats = {
@@ -35,6 +36,32 @@ export default function SOCDashboard() {
     high:     alerts.filter(a => getSev(a.level) === "high").length,
     blocked:  alerts.filter(a => a.level >= BLOCK_THRESHOLD).length,
   };
+
+  const blockedIPs = alerts
+  .filter(a => a.blocked)
+  .reduce((acc, alert) => {
+    const existing = acc.find(item => item.ip === alert.src_ip);
+    if (existing) {
+      existing.count++;
+      existing.lastSeen = Math.max(existing.lastSeen, alert.timestamp);
+      if (alert.level > existing.maxLevel) {
+        existing.maxLevel = alert.level;
+        existing.reason = alert.rule_desc;
+      }
+    } else {
+      acc.push({
+        ip: alert.src_ip,
+        reason: alert.rule_desc,
+        level: alert.level,
+        maxLevel: alert.level,
+        timestamp: alert.timestamp,
+        lastSeen: alert.timestamp,
+        count: 1,
+      });
+    }
+    return acc;
+  }, [])
+  .sort((a, b) => b.lastSeen - a.lastSeen);
 
   const filtered = filter === "all" ? alerts : alerts.filter(a => getSev(a.level) === filter);
 
@@ -90,9 +117,16 @@ export default function SOCDashboard() {
         {/* ── Header ── */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-950 rounded-lg"><Shield className="w-7 h-7 text-white" /></div>
+            {view === "blocked" && (
+              <button onClick={() => setView("dashboard")} className="p-2 hover:bg-slate-800 rounded-lg transition-colors">
+                <ArrowLeft className="w-6 h-6 text-slate-400" />
+              </button>
+            )}
+            <div className="p-2 bg-blue-600 rounded-lg"><Shield className="w-7 h-7 text-white" /></div>
             <div>
-              <h1 className="text-2xl font-bold text-white" style={{ fontFamily: "'Sansation', sans-serif" }}> Ai SOC-Agent</h1>
+              <h1 className="text-2xl font-bold text-white">
+                {view === "dashboard" ? "SOC Agent Dashboard" : "Blocked IP Addresses"}
+              </h1>
               <p className="text-slate-400 text-sm">Real-time threat analysis</p>
             </div>
           </div>
@@ -102,6 +136,8 @@ export default function SOCDashboard() {
           </div>
         </div>
 
+        {view === "dashboard" ? (
+          <>
         {/* ── Connection Bar ── */}
         <div className="bg-gray-900 rounded-xl p-4 border border-gray-800">
           <div className="flex flex-wrap gap-3 items-end">
@@ -131,14 +167,16 @@ export default function SOCDashboard() {
             { label: "Alerts Received", value: stats.total,    icon: <OctagonAlert className="w-5 h-5" />,       color: "text-blue-500"   },
             { label: "Critical",         value: stats.critical, icon: <AlertTriangle className="w-5 h-5" />,  color: "text-red-500"    },
             { label: "High Severity",    value: stats.high,     icon: <AlertTriangle className="w-5 h-5" />,  color: "text-orange-500" },
-            { label: "IPs Blocked",      value: stats.blocked,  icon: <CheckCircle className="w-5 h-5" />,    color: "text-green-500"  },
+            { label: "IPs Blocked",      value: stats.blocked,  icon: <CheckCircle className="w-5 h-5" />,    color: "text-green-500", onClick: () => setView("blocked") },
           ].map((s, i) => (
-            <div key={i} className="bg-slate-900 rounded-xl p-4 border border-slate-800">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-sm text-slate-300">{s.label}</span>
-                <span className={s.color}>{s.icon}</span>
-              </div>
-              <p className={`text-3xl font-bold ${s.color}`}>{s.value}</p>
+            <div key={i} 
+              className={`bg-slate-900 rounded-xl p-4 border border-slate-800 ${s.onClick ? 'cursor-pointer hover:border-slate-700 transition-colors' : ''}`}
+                  onClick={s.onClick}>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-slate-400">{s.label}</span>
+                    <span className={s.color}>{s.icon}</span>
+                  </div>
+                  <p className={`text-3xl font-bold ${s.color}`}>{s.value}</p>
             </div>
           ))}
         </div>
@@ -203,6 +241,69 @@ export default function SOCDashboard() {
             );
           })}
         </div>
+        </>
+          ) : (
+             /* ── Blocked IPs View ── */
+          <div className="space-y-3">
+            {blockedIPs.length === 0 ? (
+              <div className="bg-slate-900 rounded-xl p-12 border border-slate-800 text-center">
+                <XCircle className="w-14 h-14 text-slate-700 mx-auto mb-3" />
+                <p className="text-slate-400 font-medium">No IPs blocked yet</p>
+                <p className="text-slate-500 text-sm mt-1">IPs are automatically blocked when alert level ≥ {BLOCK_THRESHOLD}</p>
+              </div>
+            ) : (
+              <>
+                <div className="bg-slate-900 rounded-xl p-4 border border-slate-800">
+                  <p className="text-sm text-slate-400">
+                    <span className="font-bold text-green-400">{blockedIPs.length}</span> unique IP{blockedIPs.length !== 1 ? 's' : ''} blocked · 
+                    <span className="ml-2 font-bold text-orange-400">{stats.blocked}</span> total blocking events
+                  </p>
+                </div>
+
+                {blockedIPs.map((item, idx) => {
+                  const sev = getSev(item.maxLevel);
+                  const sc = SEV_MAP[sev];
+                  return (
+                    <div key={idx} className={`rounded-xl border p-4 ${sc.card}`}>
+                      <div className="flex items-start justify-between mb-3">
+                        <div className="flex items-center gap-3">
+                          <XCircle className="w-5 h-5 text-red-400" />
+                          <span className="font-mono text-lg font-bold text-white">{item.ip}</span>
+                          <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border uppercase ${sc.badge}`}>
+                            {sev}
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs text-slate-500">Last seen</p>
+                          <p className="text-sm text-slate-300">{timeAgo(item.lastSeen)}</p>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-start gap-2">
+                          <span className="text-xs text-slate-500 w-20 flex-shrink-0">Reason:</span>
+                          <span className="text-sm text-slate-300">{item.reason}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-500 w-20 flex-shrink-0">Max Level:</span>
+                          <span className="text-sm font-bold text-white">{item.maxLevel}/15</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-500 w-20 flex-shrink-0">Alerts:</span>
+                          <span className="text-sm text-slate-300">{item.count} violation{item.count !== 1 ? 's' : ''}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-slate-500 w-20 flex-shrink-0">First seen:</span>
+                          <span className="text-sm text-slate-300">{timeAgo(item.timestamp)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
