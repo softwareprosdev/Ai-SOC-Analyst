@@ -18,3 +18,5 @@
 2026-02-24 14:44:07 | IP: 198.51.100.78 | Level: 10 | Reason: SQL injection attempt detected
 2026-02-24 14:45:53 | IP: 198.51.100.78 | Level: 10 | Reason: SQL injection attempt detected
 2026-02-24 14:48:59 | IP: 192.168.1.20 | Level: 13 | Reason: Critical: Privilege escalation via kernel exploit detected
+2026-03-12 14:45:39 | IP: 185.220.101.4 | Level: 10 | Reason: sshd: brute force trying to get access to the system. Authentication failed.
+2026-03-12 15:20:58 | IP: 185.220.101.4 | Level: 10 | Reason: sshd: brute force trying to get access to the system. Authentication failed.

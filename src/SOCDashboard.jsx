@@ -47,6 +47,7 @@ export default function SOCDashboard() {
       if (alert.level > existing.maxLevel) {
         existing.maxLevel = alert.level;
         existing.reason = alert.rule_desc;
+        existing.action = alert.action_taken; 
       }
     } else {
       acc.push({
@@ -57,6 +58,7 @@ export default function SOCDashboard() {
         timestamp: alert.timestamp,
         lastSeen: alert.timestamp,
         count: 1,
+        action: alert.action_taken,
       });
     }
     return acc;
@@ -73,6 +75,9 @@ export default function SOCDashboard() {
       level:        data.level       ?? 0,
       src_ip:       data.src_ip      ?? "Unknown",
       ai_response:  data.ai_response ?? "No AI response received.",
+      action_taken: data.action_taken ?? null, 
+      agent_id:     data.agent_id    ?? "Unknown",  
+      agent_name:   data.agent_name  ?? "Unknown",
       timestamp:    Date.now(),
       blocked:      (data.level ?? 0) >= BLOCK_THRESHOLD,
     }, ...prev]);
@@ -219,6 +224,11 @@ export default function SOCDashboard() {
                           <CheckCircle className="w-3 h-3" /> Blocked
                         </span>
                       )}
+                      {alert.action_taken?.includes("Auto-Blocked") && (
+                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-900/40 text-red-300 border border-red-700/40 animate-pulse">
+                          <Shield className="w-3 h-3" /> AUTO-BLOCKED
+                        </span>
+                      )}
                     </div>
                     <p className="text-slate-300 text-sm" style={{ fontFamily: "'JetBrains Mono', monospace" }}>{alert.rule_desc}</p>
                   </div>
@@ -243,7 +253,7 @@ export default function SOCDashboard() {
         </div>
         </>
           ) : (
-             /* ── Blocked IPs View ── */
+             /* ── Blocked IPs Page ── */
           <div className="space-y-3">
             {blockedIPs.length === 0 ? (
               <div className="bg-slate-900 rounded-xl p-12 border border-slate-800 text-center">
@@ -296,6 +306,14 @@ export default function SOCDashboard() {
                           <span className="text-xs text-slate-500 w-20 flex-shrink-0">First seen:</span>
                           <span className="text-sm text-slate-300">{timeAgo(item.timestamp)}</span>
                         </div>
+                        {item.action && (
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs text-slate-500 w-20 flex-shrink-0">Action:</span>
+                            <span className={`text-sm font-semibold ${item.action.includes('Auto-Blocked') ? 'text-red-400' : 'text-slate-300'}`}>
+                              {item.action}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

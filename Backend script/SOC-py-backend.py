@@ -4,8 +4,16 @@ import asyncio
 import threading
 import ollama
 import websockets
+import aiohttp
+import base64
 
-# ── Configuration ─────────────────────────────
+# –– WAZUH API Config
+WAZUH_API_URL = "https://127.0.0.1:55000"
+WAZUH_USER = "wazuh-wui"
+WAZUH_PASS = "MyS3cr37P450r.*-"
+AUTO_BLOCK_LEVEL = 10
+
+# ── Configuration 
 UDP_HOST      = "0.0.0.0"
 UDP_PORT      = 5140       # Wazuh forwards alerts here
 WS_HOST       = "0.0.0.0"
@@ -14,12 +22,11 @@ MODEL         = "llama3"
 MIN_LEVEL     = 1          # Only process alerts at or above this Wazuh level
 BLOCK_LEVEL   = 6          # Block IPs at or above this level
 BLOCKED_FILE  = "blocked_ips.txt"   # Simulated blocklist file
-# ─────────────────────────────────────────────
 
 connected_clients = set()
 loop = None   # will hold the asyncio event loop
 
-# ── Simulated IP blocker ──────────────────────
+# ── Simulated IP blocker
 def block_ip(ip, reason, level):
     if not ip or ip == "Unknown":
         return
@@ -31,9 +38,71 @@ def block_ip(ip, reason, level):
         print(f"   🚫 IP {ip} written to {BLOCKED_FILE}")
     except Exception as e:
         print(f"   ❌ Failed to write blocked IP: {e}")
-# ─────────────────────────────────────────────
 
-# ── WebSocket server ──────────────────────────
+# ── Wazuh Active Response
+async def trigger_wazuh_block(agent_id, src_ip):
+    """Trigger Wazuh Active Response to block an IP via firewall-drop"""
+    if not src_ip or src_ip == "Unknown":
+        print(f"   ⚠️  Cannot block unknown IP")
+        return False
+    
+    try:
+        # Create auth header
+        auth_string = f"{WAZUH_USER}:{WAZUH_PASS}"
+        auth_bytes = auth_string.encode('ascii')
+        base64_bytes = base64.b64encode(auth_bytes)
+        base64_auth = base64_bytes.decode('ascii')
+        
+        headers = {
+            "Authorization": f"Basic {base64_auth}",
+            "Content-Type": "application/json"
+        }
+        
+        async with aiohttp.ClientSession() as session:
+            # Step 1: Get JWT token
+            async with session.post(
+                f"{WAZUH_API_URL}/security/user/authenticate",
+                headers=headers,
+                ssl=False  # Self-signed cert
+            ) as resp:
+                if resp.status != 200:
+                    print(f"   ❌ Wazuh auth failed: {resp.status}")
+                    return False
+                
+                auth_data = await resp.json()
+                token = auth_data.get("data", {}).get("token")
+                
+                if not token:
+                    print(f"   ❌ No JWT token received")
+                    return False
+            
+            # Step 2: Trigger active response
+            headers["Authorization"] = f"Bearer {token}"
+            
+            active_response_payload = {
+                "command": "firewall-drop",
+                "arguments": ["-", src_ip, "-"]
+            }
+            
+            async with session.put(
+                f"{WAZUH_API_URL}/active-response?agents_list={agent_id}",
+                headers=headers,
+                json=active_response_payload,
+                ssl=False
+            ) as resp:
+                if resp.status == 200:
+                    print(f"   ✅ Wazuh Active Response triggered: firewall-drop {src_ip} on agent {agent_id}")
+                    return True
+                else:
+                    error_text = await resp.text()
+                    print(f"   ❌ Active Response failed ({resp.status}): {error_text}")
+                    return False
+                    
+    except Exception as e:
+        print(f"   ❌ Wazuh API error: {e}")
+        return False
+
+# ── WebSocket server 
 async def ws_handler(websocket):
     print(f"🖥️  UI connected from {websocket.remote_address}")
     connected_clients.add(websocket)
@@ -52,7 +121,7 @@ async def broadcast(payload: dict):
         return_exceptions=True
     )
 
-# ── UDP listener (runs in a background thread) ─
+# ── UDP listener (runs in a background thread) 
 def udp_listener():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind((UDP_HOST, UDP_PORT))
@@ -87,7 +156,6 @@ def udp_listener():
 
             print("   🚀 Querying Ollama...")
             
-            # Determine severity category with explicit guidance
             if level >= 12:
                 severity_text = "CRITICAL"
                 urgency = "Immediate action required"
@@ -103,7 +171,7 @@ def udp_listener():
             else:
                 severity_text = "LOW"
                 urgency = "Routine monitoring sufficient"
-                risk_context = "This is normal activity that requires only standard monitoring."
+                risk_context = "This is normal activity requires standard monitoring."
             
             prompt = (
                 f"You are a tier-2 SOC analyst with 5 years of experience. Analyze this security event with precision and professionalism.\n\n"
@@ -144,16 +212,37 @@ def udp_listener():
             ai_text = response["message"]["content"]
             print(f"   🧠 AI: {ai_text[:80]}...")
 
+            # Determine if auto-block should trigger
+            action_taken = None
+            if level >= AUTO_BLOCK_LEVEL:
+                agent_id = alert.get("agent", {}).get("id", "000")
+                print(f"   🚨 AUTO-BLOCK TRIGGERED (Level {level} >= {AUTO_BLOCK_LEVEL})")
+                
+                # Trigger Wazuh Active Response
+                block_success = asyncio.run_coroutine_threadsafe(
+                    trigger_wazuh_block(agent_id, src_ip), 
+                    loop
+                ).result(timeout=10)
+                
+                if block_success:
+                    action_taken = "Auto-Blocked via Wazuh"
+                    block_ip(src_ip, rule_desc, level)  # Also log to file
+                else:
+                    action_taken = "Auto-Block Failed"
+            elif level >= BLOCK_LEVEL:
+                # File logging only for medium severity
+                block_ip(src_ip, rule_desc, level)
+                action_taken = "Logged to blocklist"
+
             payload = {
                 "rule_desc":   rule_desc,
                 "level":       level,
                 "src_ip":      src_ip,
                 "ai_response": ai_text,
+                "action_taken": action_taken,  # NEW FIELD
+                "agent_id":    alert.get("agent", {}).get("id", "Unknown"),
+                "agent_name":  alert.get("agent", {}).get("name", "Unknown"),
             }
-
-            # Block IP if level is high enough
-            if level >= BLOCK_LEVEL:
-                block_ip(src_ip, rule_desc, level)
 
             # Thread-safe: schedule broadcast on the asyncio loop
             asyncio.run_coroutine_threadsafe(broadcast(payload), loop)
@@ -163,7 +252,7 @@ def udp_listener():
         except Exception as e:
             print(f"   ❌ Error: {e}")
 
-# ── Main ──────────────────────────────────────
+# ── Main
 async def main():
     global loop
     loop = asyncio.get_running_loop()
