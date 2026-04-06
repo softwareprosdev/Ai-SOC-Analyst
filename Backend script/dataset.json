@@ -1,0 +1,401 @@
+[
+  {
+    "timestamp": "2026-04-05T14:10:01.000+0000",
+    "rule": {
+      "id": "5710",
+      "description": "sshd: authentication failed from a valid user.",
+      "level": 5,
+      "groups": ["authentication_failed", "syslog", "sshd"]
+    },
+    "agent": {
+      "id": "001",
+      "name": "MSc-Web-Node",
+      "ip": "10.0.5.10"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "192.168.100.45",
+      "srcport": "55432",
+      "dstuser": "www-data"
+    },
+    "location": "/var/log/auth.log",
+    "full_log": "Apr 05 14:10:01 MSc-Web-Node sshd[12345]: Failed password for www-data from 192.168.100.45 port 55432 ssh2"
+  },
+  {
+    "timestamp": "2026-04-05T14:10:05.000+0000",
+    "rule": {
+      "id": "5715",
+      "description": "sshd: authentication success.",
+      "level": 3,
+      "groups": ["authentication_success", "syslog", "sshd"]
+    },
+    "agent": {
+      "id": "001",
+      "name": "MSc-Web-Node",
+      "ip": "10.0.5.10"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "192.168.100.45",
+      "srcport": "55432",
+      "dstuser": "www-data"
+    },
+    "location": "/var/log/auth.log",
+    "full_log": "Apr 05 14:10:05 MSc-Web-Node sshd[12346]: Accepted password for www-data from 192.168.100.45 port 55432 ssh2"
+  },
+  {
+    "timestamp": "2026-04-05T14:11:12.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User www-data ran command: /usr/bin/whoami",
+      "level": 3,
+      "groups": ["sudo", "privilege_escalation"]
+    },
+    "agent": {
+      "id": "001",
+      "name": "MSc-Web-Node",
+      "ip": "10.0.5.10"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "192.168.100.45",
+      "dstuser": "www-data",
+      "command": "/usr/bin/whoami"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:11:12 MSc-Web-Node sudo: www-data : TTY=pts/0 ; PWD=/home/www-data ; USER=root ; COMMAND=/usr/bin/whoami"
+  },
+  {
+    "timestamp": "2026-04-05T14:12:30.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User www-data ran command: /usr/bin/cat /root/.ssh/id_rsa",
+      "level": 8,
+      "groups": ["sudo", "privilege_escalation", "credential_access"]
+    },
+    "agent": {
+      "id": "001",
+      "name": "MSc-Web-Node",
+      "ip": "10.0.5.10"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "192.168.100.45",
+      "dstuser": "www-data",
+      "command": "/usr/bin/cat /root/.ssh/id_rsa"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:12:30 MSc-Web-Node sudo: www-data : TTY=pts/0 ; PWD=/home/www-data ; USER=root ; COMMAND=/usr/bin/cat /root/.ssh/id_rsa"
+  },
+  {
+    "timestamp": "2026-04-05T14:15:00.000+0000",
+    "rule": {
+      "id": "5715",
+      "description": "sshd: authentication success.",
+      "level": 3,
+      "groups": ["authentication_success", "syslog", "sshd"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "srcport": "49122",
+      "dstuser": "postgres"
+    },
+    "location": "/var/log/auth.log",
+    "full_log": "Apr 05 14:15:00 MSc-DB-Node sshd[23456]: Accepted publickey for postgres from 10.0.5.10 port 49122 ssh2: RSA SHA256:abcd1234..."
+  },
+  {
+    "timestamp": "2026-04-05T14:15:05.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User postgres ran command: /usr/bin/id",
+      "level": 3,
+      "groups": ["sudo", "reconnaissance"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "dstuser": "postgres",
+      "command": "/usr/bin/id"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:15:05 MSc-DB-Node sudo: postgres : TTY=pts/1 ; PWD=/var/lib/postgresql ; USER=root ; COMMAND=/usr/bin/id"
+  },
+  {
+    "timestamp": "2026-04-05T14:16:10.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User postgres ran command: /usr/bin/netstat -tulpn",
+      "level": 5,
+      "groups": ["sudo", "network_reconnaissance"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "dstuser": "postgres",
+      "command": "/usr/bin/netstat -tulpn"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:16:10 MSc-DB-Node sudo: postgres : TTY=pts/1 ; PWD=/var/lib/postgresql ; USER=root ; COMMAND=/usr/bin/netstat -tulpn"
+  },
+  {
+    "timestamp": "2026-04-05T14:18:22.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User postgres ran command: /usr/bin/touch /etc/cron.d/system_update",
+      "level": 7,
+      "groups": ["sudo", "persistence"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "dstuser": "postgres",
+      "command": "/usr/bin/touch /etc/cron.d/system_update"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:18:22 MSc-DB-Node sudo: postgres : TTY=pts/1 ; PWD=/var/lib/postgresql ; USER=root ; COMMAND=/usr/bin/touch /etc/cron.d/system_update"
+  },
+  {
+    "timestamp": "2026-04-05T14:18:23.000+0000",
+    "rule": {
+      "id": "554",
+      "description": "File added to the system.",
+      "level": 7,
+      "groups": ["ossec", "syscheck", "syscheck_entry_added", "syscheck_file"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "mode": "realtime",
+      "path": "/etc/cron.d/system_update"
+    },
+    "syscheck": {
+      "path": "/etc/cron.d/system_update",
+      "mode": "realtime",
+      "size_after": "0",
+      "perm_after": "rw-r--r--",
+      "uid_after": "0",
+      "gid_after": "0",
+      "md5_after": "d41d8cd98f00b204e9800998ecf8427e",
+      "sha1_after": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+      "sha256_after": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "changed_attributes": ["size", "mtime", "inode", "md5", "sha1", "sha256"]
+    },
+    "location": "syscheck",
+    "full_log": "File '/etc/cron.d/system_update' added. Mode: realtime. Attributes: Size: 0, Permissions: rw-r--r--, UID: root(0), GID: root(0)"
+  },
+  {
+    "timestamp": "2026-04-05T14:20:01.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User postgres ran command: /usr/sbin/useradd -m -G sudo db_admin",
+      "level": 10,
+      "groups": ["sudo", "account_creation", "persistence"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "dstuser": "postgres",
+      "command": "/usr/sbin/useradd -m -G sudo db_admin"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:20:01 MSc-DB-Node sudo: postgres : TTY=pts/1 ; PWD=/var/lib/postgresql ; USER=root ; COMMAND=/usr/sbin/useradd -m -G sudo db_admin"
+  },
+  {
+    "timestamp": "2026-04-05T14:20:02.000+0000",
+    "rule": {
+      "id": "550",
+      "description": "Integrity checksum changed.",
+      "level": 7,
+      "groups": ["ossec", "syscheck"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "mode": "realtime",
+      "path": "/etc/passwd"
+    },
+    "syscheck": {
+      "path": "/etc/passwd",
+      "mode": "realtime",
+      "size_before": "1824",
+      "size_after": "1889",
+      "perm_after": "rw-r--r--",
+      "uid_after": "0",
+      "gid_after": "0",
+      "md5_before": "8a147c3e2e2f7e3a9c8d1b4e5f6a7b8c",
+      "md5_after": "9b258d4f3f3e8f4b0d9e2c5f6a7b8c9d",
+      "sha1_before": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0",
+      "sha1_after": "b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1",
+      "changed_attributes": ["size", "mtime", "md5", "sha1", "sha256"]
+    },
+    "location": "syscheck",
+    "full_log": "Integrity checksum changed for: '/etc/passwd'. Size changed from '1824' to '1889'. Old MD5: '8a147c3e2e2f7e3a9c8d1b4e5f6a7b8c'. New MD5: '9b258d4f3f3e8f4b0d9e2c5f6a7b8c9d'."
+  },
+  {
+    "timestamp": "2026-04-05T14:20:03.000+0000",
+    "rule": {
+      "id": "550",
+      "description": "Integrity checksum changed.",
+      "level": 7,
+      "groups": ["ossec", "syscheck"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "mode": "realtime",
+      "path": "/etc/shadow"
+    },
+    "syscheck": {
+      "path": "/etc/shadow",
+      "mode": "realtime",
+      "size_before": "945",
+      "size_after": "1012",
+      "perm_after": "rw-r-----",
+      "uid_after": "0",
+      "gid_after": "42",
+      "changed_attributes": ["size", "mtime", "md5", "sha1"]
+    },
+    "location": "syscheck",
+    "full_log": "Integrity checksum changed for: '/etc/shadow'. Size changed from '945' to '1012'."
+  },
+  {
+    "timestamp": "2026-04-05T14:20:04.000+0000",
+    "rule": {
+      "id": "550",
+      "description": "Integrity checksum changed.",
+      "level": 7,
+      "groups": ["ossec", "syscheck"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "mode": "realtime",
+      "path": "/etc/group"
+    },
+    "syscheck": {
+      "path": "/etc/group",
+      "mode": "realtime",
+      "size_before": "672",
+      "size_after": "689",
+      "changed_attributes": ["size", "mtime", "md5"]
+    },
+    "location": "syscheck",
+    "full_log": "Integrity checksum changed for: '/etc/group'. Size changed from '672' to '689'."
+  },
+  {
+    "timestamp": "2026-04-05T14:22:15.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User postgres ran command: /usr/bin/chmod 777 /etc/shadow",
+      "level": 12,
+      "groups": ["sudo", "privilege_escalation", "credential_access"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "dstuser": "postgres",
+      "command": "/usr/bin/chmod 777 /etc/shadow"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:22:15 MSc-DB-Node sudo: postgres : TTY=pts/1 ; PWD=/var/lib/postgresql ; USER=root ; COMMAND=/usr/bin/chmod 777 /etc/shadow"
+  },
+  {
+    "timestamp": "2026-04-05T14:25:00.000+0000",
+    "rule": {
+      "id": "5401",
+      "description": "Sudo: User postgres ran command: /usr/bin/rm /var/log/auth.log",
+      "level": 10,
+      "groups": ["sudo", "defense_evasion", "log_deletion"]
+    },
+    "agent": {
+      "id": "002",
+      "name": "MSc-DB-Node",
+      "ip": "10.0.5.20"
+    },
+    "manager": {
+      "name": "wazuh-manager"
+    },
+    "data": {
+      "srcip": "10.0.5.10",
+      "dstuser": "postgres",
+      "command": "/usr/bin/rm /var/log/auth.log"
+    },
+    "location": "/var/log/secure",
+    "full_log": "Apr 05 14:25:00 MSc-DB-Node sudo: postgres : TTY=pts/1 ; PWD=/var/lib/postgresql ; USER=root ; COMMAND=/usr/bin/rm /var/log/auth.log"
+  }
+]
