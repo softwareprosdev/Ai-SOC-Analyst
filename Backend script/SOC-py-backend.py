@@ -1,41 +1,23 @@
-import socket
 import json
 import asyncio
-import threading
 import ollama
 import websockets
-import aiohttp
-import base64
 import re
 import time
 from datetime import datetime
-from collections import deque
 
 # ══════════════════════════════════════════════
-# CONFIGURATION - Enhanced for Production
+# CONFIGURATION - SIMULATION MODE
 # ══════════════════════════════════════════════
-UDP_HOST      = "0.0.0.0"
-UDP_PORT      = 5140
-WS_HOST       = "0.0.0.0"
-WS_PORT       = 8765
-MODEL         = "mistral-nemo"  # 12B - Superior reasoning
-
-# Batch Configuration
-BATCH_SIZE = 15
-BATCH_TIMEOUT = 300  # 5 minutes
-
-# Wazuh API Config
-WAZUH_API_URL = "https://127.0.0.1:55000"
-WAZUH_USER = "wazuh-wui"
-WAZUH_PASS = "MyS3cr37P450r.*-"
+WS_HOST = "0.0.0.0"
+WS_PORT = 8765
+MODEL = "mistral-nemo"
+DATASET_FILE = "dataset.json"
+BLOCKED_IPS_FILE = "blocked_ips.txt"
 
 # Global State
 connected_clients = set()
-loop = None
-alert_buffer = deque()
-last_batch_time = datetime.now()
-batch_counter = 0
-processing_times = []  # Track AI performance
+processing_times = []
 
 # ══════════════════════════════════════════════
 # WEBSOCKET SERVER
@@ -44,89 +26,136 @@ async def ws_handler(websocket):
     print(f"🖥️  UI connected from {websocket.remote_address}")
     connected_clients.add(websocket)
     try:
+        # Keep connection alive indefinitely
         await websocket.wait_closed()
     finally:
         connected_clients.discard(websocket)
         print("🖥️  UI disconnected")
 
 async def broadcast(payload: dict):
+    """Send data to all connected WebSocket clients"""
     if not connected_clients:
+        print("⚠️  No connected clients to broadcast to")
         return
+    
     msg = json.dumps(payload)
-    await asyncio.gather(
-        *[c.send(msg) for c in connected_clients],
-        return_exceptions=True
-    )
+    disconnected = set()
+    
+    for client in connected_clients:
+        try:
+            await client.send(msg)
+            print(f"   ✅ Sent to {client.remote_address}")
+        except websockets.exceptions.ConnectionClosed:
+            disconnected.add(client)
+            print(f"   ⚠️  Client {client.remote_address} disconnected")
+    
+    # Clean up disconnected clients
+    for client in disconnected:
+        connected_clients.discard(client)
 
 # ══════════════════════════════════════════════
-# MISTRAL NEMO - CHAIN OF THOUGHT ANALYST
+# SIMULATED IP BLOCKING (File-Based)
 # ══════════════════════════════════════════════
-async def analyze_alert_batch(alerts):
+def block_ip_to_file(agent_id, src_ip):
     """
-    Advanced batch analysis with Chain-of-Thought reasoning,
-    FIM correlation, and strict anti-hallucination controls
+    Simulated blocking: Write IP to blocked_ips.txt instead of Wazuh API
     """
-    global batch_counter, processing_times
-    batch_counter += 1
+    if not src_ip or src_ip == "Unknown" or src_ip == "N/A":
+        print(f"      ⚠️  Skipping invalid IP: {src_ip}")
+        return False
+    
+    try:
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        
+        with open(BLOCKED_IPS_FILE, "a") as f:
+            f.write(f"{timestamp} | Agent: {agent_id} | IP: {src_ip} | Status: BLOCKED\n")
+        
+        print(f"      ✅ IP {src_ip} blocked (logged to {BLOCKED_IPS_FILE})")
+        return True
+        
+    except Exception as e:
+        print(f"      ❌ Failed to log blocked IP {src_ip}: {e}")
+        return False
+
+# ══════════════════════════════════════════════
+# MISTRAL NEMO ANALYSIS (Non-Blocking)
+# ══════════════════════════════════════════════
+async def analyze_alerts(alerts):
+    """
+    Enhanced analysis with IP blocking decision.
+    Uses asyncio.to_thread to prevent WebSocket freezing during LLM inference.
+    """
     start_time = time.time()
     
-    batch_id = f"BATCH-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{batch_counter}"
-    window_start = alerts[0].get('timestamp', 'Unknown')
-    window_end = alerts[-1].get('timestamp', 'Unknown')
+    batch_id = f"BATCH-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     
-    print(f"\n🔬 ANALYZING BATCH {batch_id} ({len(alerts)} alerts)")
+    # Extract timestamps safely
+    window_start = alerts[0].get('timestamp', 'Unknown') if len(alerts) > 0 else 'Unknown'
+    window_end = alerts[-1].get('timestamp', 'Unknown') if len(alerts) > 0 else 'Unknown'
     
-    # ── Categorize alerts for pattern detection ──
+    print(f"\n🔬 ANALYZING {batch_id} ({len(alerts)} alerts)")
+    
+    # ── Categorize events ──
     fim_events = []
     sudo_events = []
     terminal_commands = []
-    network_events = []
     auth_events = []
     
     alert_details = []
+    
     for i, alert in enumerate(alerts, 1):
-        level = alert.get('level', 0)
-        desc = alert.get('rule_desc', 'Unknown')
-        src_ip = alert.get('src_ip', 'N/A')
-        agent = alert.get('agent_name', 'Unknown')
+        # Safely extract nested fields with defaults
+        rule = alert.get('rule', {})
+        level = rule.get('level', 0)
+        desc = rule.get('description', 'Unknown')
+        groups = rule.get('groups', [])
+        
+        agent = alert.get('agent', {})
+        agent_name = agent.get('name', 'Unknown')
+        
+        data = alert.get('data', {})
+        src_ip = data.get('srcip', 'N/A')
+        command = data.get('command', 'N/A')
+        
         timestamp = alert.get('timestamp', 'N/A')
         
-        # Categorize by type
+        # Categorize events by type
         desc_lower = desc.lower()
-        if 'file' in desc_lower or 'integrity' in desc_lower or 'modified' in desc_lower:
-            fim_events.append(f"  • {desc} on {agent}")
-        if 'sudo' in desc_lower or 'privilege' in desc_lower:
-            sudo_events.append(f"  • {desc} on {agent}")
-        if 'command' in desc_lower or 'execve' in desc_lower or 'bash' in desc_lower:
-            terminal_commands.append(f"  • {desc} on {agent}")
-        if 'connection' in desc_lower or 'network' in desc_lower or 'port' in desc_lower:
-            network_events.append(f"  • IP {src_ip} → {agent}")
-        if 'auth' in desc_lower or 'login' in desc_lower or 'password' in desc_lower:
-            auth_events.append(f"  • {desc} | IP {src_ip} → {agent}")
+        if 'syscheck' in groups or 'integrity' in desc_lower or 'file' in desc_lower:
+            fim_events.append(f"  • {desc} on {agent_name}")
         
+        if 'sudo' in groups or 'sudo' in desc_lower:
+            sudo_events.append(f"  • {desc} on {agent_name}")
+        
+        if 'command' in desc_lower or command != 'N/A':
+            terminal_commands.append(f"  • {desc}")
+        
+        if 'authentication' in ' '.join(groups) or 'auth' in desc_lower:
+            auth_events.append(f"  • {desc} | IP {src_ip}")
+        
+        # Build detailed alert log
         alert_details.append(
-            f"[{i}] Time: {timestamp} | Severity: {level}/15 | Agent: {agent}\n"
-            f"    Rule: {desc}\n"
-            f"    Source IP: {src_ip}"
+            f"[{i}] Time: {timestamp} | Severity: {level}/15 | Agent: {agent_name}\n"
+            f"    Rule ID: {rule.get('id', '?')} | Groups: {', '.join(groups)}\n"
+            f"    Description: {desc}\n"
+            f"    Source IP: {src_ip} | Command: {command}"
         )
     
     alert_text = "\n\n".join(alert_details)
     
-    # Build categorized summary
+    # Build category summary
     category_summary = "EVENT CATEGORIZATION:\n"
     if fim_events:
-        category_summary += f"\n File Integrity Monitoring ({len(fim_events)} events):\n" + "\n".join(fim_events)
+        category_summary += f"\n📁 File Integrity ({len(fim_events)} events):\n" + "\n".join(fim_events)
     if sudo_events:
-        category_summary += f"\n\n Privilege Escalation ({len(sudo_events)} events):\n" + "\n".join(sudo_events)
+        category_summary += f"\n\n🔐 Privilege Escalation ({len(sudo_events)} events):\n" + "\n".join(sudo_events)
     if terminal_commands:
-        category_summary += f"\n\n Command Execution ({len(terminal_commands)} events):\n" + "\n".join(terminal_commands)
+        category_summary += f"\n\n💻 Commands ({len(terminal_commands)} events):\n" + "\n".join(terminal_commands)
     if auth_events:
-        category_summary += f"\n\n Authentication Events ({len(auth_events)} events):\n" + "\n".join(auth_events)
-    if network_events:
-        category_summary += f"\n\n Network Activity ({len(network_events)} events):\n" + "\n".join(network_events)
+        category_summary += f"\n\n🔑 Authentication ({len(auth_events)} events):\n" + "\n".join(auth_events)
     
-    # ── MISTRAL NEMO PROMPT - Chain of Thought ──
-    prompt = f"""You are a Tier-3 SOC Analyst with expertise in MITRE ATT&CK and threat hunting. Analyze this batch of security events using Chain-of-Thought reasoning.
+    # ── Enhanced Mistral Nemo Prompt ──
+    prompt = f"""You are a Tier-3 SOC Analyst with expertise in MITRE ATT&CK. Analyze this batch using Chain-of-Thought reasoning and decide if IPs should be blocked.
 
 ═══════════════════════════════════════════════
 TIME WINDOW: {window_start} → {window_end}
@@ -141,46 +170,39 @@ DETAILED EVENT LOG:
 {alert_text}
 
 ═══════════════════════════════════════════════
-ANALYSIS FRAMEWORK (Chain-of-Thought Process):
+ANALYSIS FRAMEWORK (Chain-of-Thought):
 ═══════════════════════════════════════════════
 
 STEP 1 - FACTS EXTRACTION:
-List ONLY the concrete facts you observe. Do NOT make assumptions.
-- What IPs appear multiple times?
-- What hosts/agents are involved?
-- What is the temporal sequence?
-- Are there FIM changes AND sudo/command events on the same host?
+- What IPs are involved?
+- What systems/agents are affected?
+- What is the temporal sequence of events?
+- Are there FIM changes AND sudo commands on the same host within minutes?
 
 STEP 2 - PATTERN RECOGNITION:
-Based ONLY on the facts, identify:
-- Correlation: Do events form a logical attack chain?
-  Example: Recon → Exploit → Privilege Escalation → Persistence → Exfiltration
-- FIM + Command Correlation: Did a sudo command execute, followed by a file change in /etc, /var, or /root?
-  This indicates persistence attempt (MITRE T1053, T1136, T1078)
-- Same-Source Multi-Target: Is one IP hitting multiple systems? (Lateral movement)
-- Authentication Anomalies: Multiple failed logins followed by success? (Brute force)
+- Attack chain progression: Recon → Initial Access → Privilege Escalation → Persistence → Defense Evasion?
+- FIM + Command correlation (e.g., cron file created + sudo touch command = persistence attempt)
+- Lateral movement (same source IP moving across multiple hosts)
+- Credential theft attempts (accessing /root/.ssh/id_rsa, /etc/shadow, etc.)
+- Log deletion or tampering (defense evasion)
 
 STEP 3 - MITRE ATT&CK MAPPING:
-Map observed behaviors to MITRE techniques. Use ONLY techniques that directly match observed events.
-Common mappings:
+Map observed behaviors to MITRE techniques:
 - T1078: Valid Accounts (successful auth after failures)
-- T1059: Command Execution (shell commands, bash)
-- T1136: Create Account (user creation in /etc/passwd changes)
-- T1053: Scheduled Task (cron file modifications)
-- T1027: Obfuscated Files (base64, hex encoding)
-- T1071: Application Layer Protocol (web requests, API calls)
-- T1090: Proxy (suspicious network traffic)
-- T1110: Brute Force (repeated auth failures)
+- T1059: Command Execution
+- T1136: Create Account (useradd commands, /etc/passwd changes)
+- T1053: Scheduled Task/Job (cron modifications)
+- T1548: Abuse Elevation Control Mechanism (sudo abuse)
+- T1552: Unsecured Credentials (reading SSH keys, shadow files)
+- T1070: Indicator Removal (log deletion - /var/log tampering)
+- T1222: File Permissions Modification (chmod 777 on sensitive files)
 
-STEP 4 - DECISION:
-- INCIDENT: Clear multi-stage attack pattern OR high-confidence single critical event
-- HEALTHY: Unrelated events with no temporal/spatial correlation OR routine system operations
-
-CRITICAL ANTI-HALLUCINATION RULES:
-- NEVER invent IP addresses, hostnames, or commands not in the log
-- If data is ambiguous, state "Insufficient Data" — do NOT guess
-- Do NOT fabricate MITRE techniques unless behavior clearly matches
-- If confidence is below 70%, mark as "Healthy" with a note, not "Incident"
+STEP 4 - IP BLOCKING DECISION:
+**CRITICAL CRITERIA**:
+- Block if: Clear multi-stage attack pattern + external IP + confidence >80%
+- Block if: Credential theft OR log deletion OR dangerous file permission changes
+- Do NOT block: If confidence <70% or insufficient evidence
+- Provide clear rationale for blocking decision
 
 ═══════════════════════════════════════════════
 OUTPUT FORMAT (respond with ONLY valid JSON):
@@ -188,40 +210,51 @@ OUTPUT FORMAT (respond with ONLY valid JSON):
 {{
   "status": "Incident" | "Healthy" | "Insufficient Data",
   "confidence": 0-100,
-  "reasoning": "Brief chain-of-thought summary of your Step 1-3 analysis",
+  "reasoning": "Brief chain-of-thought summary covering Steps 1-3",
   "summary": "One-sentence assessment",
-  "attack_narrative": "If Incident: describe the attack story in 2-3 sentences. If Healthy: null",
+  "attack_narrative": "Describe the attack story in 2-3 sentences if Incident, else null",
   "mitre_techniques": [
-    {{"id": "T####", "name": "Technique Name", "justification": "Why this technique applies"}},
+    {{"id": "T####", "name": "Technique Name", "justification": "Why this technique applies to observed events"}}
   ] or null,
-  "affected_assets": ["list of compromised hosts/IPs"] or null,
+  "affected_assets": ["list of compromised agent names"] or null,
   "indicators_of_compromise": {{
-    "ips": ["malicious IPs from the logs"],
-    "commands": ["suspicious commands if present"],
-    "files": ["modified files if FIM events exist"]
+    "ips": ["list ONLY malicious IPs that should be blocked"],
+    "commands": ["suspicious commands executed"],
+    "files": ["modified or accessed sensitive files"]
   }} or null,
+  "blocking_rationale": "Explain your decision to block (or not block) specific IPs",
   "remediation_playbook": [
-    "Immediate action 1 (be specific: isolate host X, kill PID Y, block IP Z)",
+    "Immediate action 1 (be specific: isolate host X, kill process Y, block IP Z)",
     "Investigation step 2",
-    "Long-term fix 3"
+    "Long-term remediation 3"
   ] or null,
   "priority": "Critical" | "High" | "Medium" | "Low",
   "false_positive_likelihood": "Low" | "Medium" | "High"
 }}
 
-REMEMBER: Evidence-based analysis only. If unsure, mark as "Insufficient Data" or "Healthy" with low confidence."""
+ANTI-HALLUCINATION RULES:
+❌ Only list IPs that appear in the logs
+❌ Only list files that were mentioned in FIM events
+❌ Only list commands that were actually executed
+❌ If data is ambiguous, state "Insufficient Data"
+❌ Only include IPs in "ips" array if confidence >80%"""
 
     try:
+        print("   ⏳ Sending to Mistral Nemo (non-blocking)...")
+        
+        # CRITICAL FIX: Use asyncio.to_thread to prevent event loop blocking
         response = await asyncio.to_thread(
             ollama.chat,
             model=MODEL,
             messages=[{'role': 'user', 'content': prompt}],
-            options={"temperature": 0.3}
+            options={"temperature": 0.2}
         )
         
         ai_response = response["message"]["content"].strip()
         
-        # Strip markdown if present
+        print("   📝 Received AI response, parsing...")
+        
+        # Clean markdown code blocks
         if ai_response.startswith('```'):
             ai_response = re.sub(r'^```(?:json)?\n?', '', ai_response)
             ai_response = re.sub(r'\n?```$', '', ai_response)
@@ -235,7 +268,26 @@ REMEMBER: Evidence-based analysis only. If unsure, mark as "Insufficient Data" o
               f"(Confidence: {analysis.get('confidence', 0)}%) "
               f"in {processing_time:.2f}s")
         
-        # Create batch result
+        # ── Auto-block IPs based on AI decision ──
+        if (analysis.get('status') == 'Incident' and 
+            analysis.get('confidence', 0) >= 80 and 
+            analysis.get('indicators_of_compromise')):
+            
+            iocs = analysis['indicators_of_compromise']
+            if iocs.get('ips'):
+                print(f"\n   🚨 AI RECOMMENDS BLOCKING {len(iocs['ips'])} IP(s)")
+                print(f"   📝 Rationale: {analysis.get('blocking_rationale', 'Not provided')}")
+                
+                for ip in iocs['ips']:
+                    # Find agent from alerts
+                    agent_id = next(
+                        (a.get('agent', {}).get('id', '000') 
+                         for a in alerts if a.get('data', {}).get('srcip') == ip),
+                        '000'
+                    )
+                    block_ip_to_file(agent_id, ip)
+        
+        # Build final result payload
         batch_result = {
             "type": "batch_analysis",
             "batch_id": batch_id,
@@ -250,40 +302,33 @@ REMEMBER: Evidence-based analysis only. If unsure, mark as "Insufficient Data" o
                 "fim": len(fim_events),
                 "sudo": len(sudo_events),
                 "commands": len(terminal_commands),
-                "auth": len(auth_events),
-                "network": len(network_events)
+                "auth": len(auth_events)
             }
         }
-        
-        # Trigger Active Response if high-confidence Incident
-        if (analysis.get('status') == 'Incident' and 
-            analysis.get('confidence', 0) >= 75 and 
-            analysis.get('indicators_of_compromise')):
-            
-            iocs = analysis['indicators_of_compromise']
-            if iocs.get('ips'):
-                print(f"   🚨 HIGH-CONFIDENCE INCIDENT - Blocking {len(iocs['ips'])} IPs")
-                for ip in iocs['ips'][:5]:
-                    agent_id = next((a.get('agent_id') for a in alerts if a.get('src_ip') == ip), '000')
-                    await trigger_wazuh_block(agent_id, ip)
         
         return batch_result
         
     except json.JSONDecodeError as e:
         print(f"   ❌ JSON Parse Error: {e}")
-        print(f"   Raw AI Response: {ai_response[:500]}...")
+        print(f"   Raw AI response (first 500 chars):\n{ai_response[:500]}...")
+        
         return {
             "type": "batch_analysis",
             "batch_id": batch_id,
             "analysis": {
                 "status": "Error",
-                "summary": "AI response parsing failed - manual review required",
-                "confidence": 0
+                "summary": "AI response parsing failed - invalid JSON format",
+                "confidence": 0,
+                "reasoning": "The LLM returned malformed JSON. Manual review required."
             },
             "timestamp": datetime.now().isoformat()
         }
+        
     except Exception as e:
         print(f"   ❌ Analysis Error: {e}")
+        import traceback
+        traceback.print_exc()
+        
         return {
             "type": "batch_analysis",
             "batch_id": batch_id,
@@ -296,224 +341,85 @@ REMEMBER: Evidence-based analysis only. If unsure, mark as "Insufficient Data" o
         }
 
 # ══════════════════════════════════════════════
-# WAZUH ACTIVE RESPONSE
+# DATASET LOADER & PROCESSOR
 # ══════════════════════════════════════════════
-# async def trigger_wazuh_block(agent_id, src_ip):
-#     """Trigger Wazuh Active Response to block an IP"""
-#     if not src_ip or src_ip == "Unknown" or src_ip == "N/A":
-#         return False
-    
-#     try:
-#         auth_string = f"{WAZUH_USER}:{WAZUH_PASS}"
-#         auth_bytes = auth_string.encode('ascii')
-#         base64_bytes = base64.b64encode(auth_bytes)
-#         base64_auth = base64_bytes.decode('ascii')
-        
-#         headers = {
-#             "Authorization": f"Basic {base64_auth}",
-#             "Content-Type": "application/json"
-#         }
-        
-#         async with aiohttp.ClientSession() as session:
-#             async with session.post(
-#                 f"{WAZUH_API_URL}/security/user/authenticate",
-#                 headers=headers,
-#                 ssl=False
-#             ) as resp:
-#                 if resp.status != 200:
-#                     return False
-                
-#                 auth_data = await resp.json()
-#                 token = auth_data.get("data", {}).get("token")
-#                 if not token:
-#                     return False
-            
-#             headers["Authorization"] = f"Bearer {token}"
-            
-#             active_response_payload = {
-#                 "command": "firewall-drop",
-#                 "arguments": ["-", src_ip, "-"]
-#             }
-            
-#             async with session.put(
-#                 f"{WAZUH_API_URL}/active-response?agents_list={agent_id}",
-#                 headers=headers,
-#                 json=active_response_payload,
-#                 ssl=False
-#             ) as resp:
-#                 if resp.status == 200:
-#                     print(f"      ✅ Blocked {src_ip} on agent {agent_id}")
-#                     return True
-#                 return False
-                    
-#     except Exception as e:
-#         print(f"      ❌ Block failed for {src_ip}: {e}")
-#         return False
-
-# ══════════════════════════════════════════════
-# Simulated ACTIVE RESPONSE
-# ══════════════════════════════════════════════
-async def trigger_wazuh_block(agent_id, src_ip):
-    """Simulates Wazuh blocking by writing the IP to a local text file"""
-    if not src_ip or src_ip in ["Unknown", "N/A", "127.0.0.1", "0.0.0.0"]:
-        return False
-    
+async def process_dataset():
+    """Load dataset.json and analyze with Mistral Nemo"""
     try:
-        with open("blocked_ips.txt", "a") as f:
-            timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            f.write(f"[{timestamp}] BLOCKED IP: {src_ip} (Agent: {agent_id})\n")
+        with open(DATASET_FILE, 'r') as f:
+            alerts = json.load(f)
         
-        print(f"      ✅ SIMULATED BLOCK: {src_ip} written to blocked_ips.txt")
-        return True
-                    
-    except Exception as e:
-        print(f"      ❌ Simulated Block failed: {e}")
-        return False
-
-# ══════════════════════════════════════════════
-# BUFFER MANAGEMENT
-# ══════════════════════════════════════════════
-async def process_batch():
-    """Process the current batch of alerts"""
-    global alert_buffer, last_batch_time
-    
-    if len(alert_buffer) == 0:
-        return
-    
-    alerts_to_process = list(alert_buffer)
-    alert_buffer.clear()
-    last_batch_time = datetime.now()
-    
-    result = await analyze_alert_batch(alerts_to_process)
-    
-    if result:
-        await broadcast(result)
-
-async def batch_timer():
-    """Background task that processes batches on timeout"""
-    global last_batch_time
-    
-    while True:
-        await asyncio.sleep(10)
+        print(f"\n📂 Loaded {len(alerts)} alerts from {DATASET_FILE}")
         
-        if len(alert_buffer) > 0:
-            elapsed = (datetime.now() - last_batch_time).total_seconds()
-            
-            if elapsed >= BATCH_TIMEOUT:
-                print(f"⏰ BATCH TIMEOUT ({BATCH_TIMEOUT}s) - Processing {len(alert_buffer)} alerts")
-                await process_batch()
-
-# ══════════════════════════════════════════════
-# UDP LISTENER
-# ══════════════════════════════════════════════
-# def udp_listener():
-#     global alert_buffer, last_batch_time
-    
-#     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-#     sock.bind((UDP_HOST, UDP_PORT))
-#     print(f"📡 Listening for Wazuh alerts on UDP {UDP_HOST}:{UDP_PORT}")
-#     print(f"📊 Batch Config: {BATCH_SIZE} alerts OR {BATCH_TIMEOUT}s timeout")
-#     print(f"🤖 AI Model: {MODEL}\n")
-
-#     while True:
-#         data, addr = sock.recvfrom(65535)
-
-#         try:
-#             raw = data.decode("utf-8")
-#             json_start = raw.find("{")
-#             if json_start == -1:
-#                 continue
-
-#             alert = json.loads(raw[json_start:])
-
-#             rule_desc = alert.get("rule", {}).get("description", "Unknown Alert")
-#             level = alert.get("rule", {}).get("level", 0)
-#             src_ip = (
-#                 alert.get("data", {}).get("srcip")
-#                 or alert.get("agent", {}).get("ip")
-#                 or "Unknown"
-#             )
-
-#             alert_buffer.append({
-#                 "rule_desc": rule_desc,
-#                 "level": level,
-#                 "src_ip": src_ip,
-#                 "agent_id": alert.get("agent", {}).get("id", "Unknown"),
-#                 "agent_name": alert.get("agent", {}).get("name", "Unknown"),
-#                 "timestamp": datetime.now().isoformat(),
-#                 "full_log": alert.get("full_log", "")
-#             })
-
-#             print(f"📥 [{len(alert_buffer)}/{BATCH_SIZE}] {rule_desc} | {src_ip}")
-
-#             if len(alert_buffer) >= BATCH_SIZE:
-#                 print(f"📦 BATCH FULL ({BATCH_SIZE} alerts) - Triggering analysis")
-#                 asyncio.run_coroutine_threadsafe(process_batch(), loop)
-
-#         except Exception as e:
-#             print(f"❌ Error: {e}")
-
-# ══════════════════════════════════════════════
-# DATASET INGESTION
-# ══════════════════════════════════════════════
-async def ingest_dataset_stream():
-    global alert_buffer
-    print(f"📡 Simulating Wazuh alerts from dataset.json")
-    
-    try:
-        with open("dataset.json", "r") as f:
-            dataset = json.load(f)
-
-        for alert in dataset:
-            # Map JSON to buffer exactly like the old UDP listener did
-            rule_desc = alert.get("rule", {}).get("description", "Unknown Alert")
-            level = alert.get("rule", {}).get("level", 0)
-            src_ip = alert.get("data", {}).get("srcip") or alert.get("agent", {}).get("ip") or "Unknown"
-
-            alert_buffer.append({
-                "rule_desc": rule_desc,
-                "level": level,
-                "src_ip": src_ip,
-                "agent_id": alert.get("agent", {}).get("id", "Unknown"),
-                "agent_name": alert.get("agent", {}).get("name", "Unknown"),
-                "timestamp": datetime.now().isoformat(),
-                "full_log": alert.get("full_log", "")
-            })
-
-            print(f"📥 [{len(alert_buffer)}/{BATCH_SIZE}] {rule_desc} | {src_ip}")
-
-            # When batch hits 15, trigger Mistral Nemo
-            if len(alert_buffer) >= BATCH_SIZE:
-                print(f"📦 BATCH FULL ({BATCH_SIZE} alerts) - Triggering Mistral Nemo")
-                await process_batch()
-                alert_buffer.clear() # Clear after processing so we don't duplicate
-            
-            # Add a 1-second delay so it looks like logs are arriving live in the terminal
-            await asyncio.sleep(1)
-
+        # Analyze
+        result = await analyze_alerts(alerts)
+        
+        if result:
+            print(f"\n📤 Broadcasting analysis to {len(connected_clients)} client(s)...")
+            await broadcast(result)
+            print("✅ Broadcast complete\n")
+        else:
+            print("❌ Analysis failed, nothing to broadcast\n")
+        
     except FileNotFoundError:
-        print("❌ Error: dataset.json not found in the current directory.")
+        print(f"\n❌ ERROR: Dataset file '{DATASET_FILE}' not found!")
+        print("   Please ensure dataset.json exists in the same directory.\n")
+        
+    except json.JSONDecodeError as e:
+        print(f"\n❌ ERROR: Invalid JSON in {DATASET_FILE}")
+        print(f"   Details: {e}\n")
+        
     except Exception as e:
-        print(f"❌ Error reading dataset: {e}")
+        print(f"\n❌ ERROR: Failed to process dataset")
+        print(f"   Details: {e}\n")
+        import traceback
+        traceback.print_exc()
 
 # ══════════════════════════════════════════════
-# MAIN
+# MAIN EXECUTION
 # ══════════════════════════════════════════════
 async def main():
-    global loop
-    loop = asyncio.get_running_loop()
-
-    # ––– OLD UDP STREAM –––
-    # udp_thread = threading.Thread(target=udp_listener, daemon=True)
-    # udp_thread.start()
-
-    timer_task = asyncio.create_task(batch_timer())
-
-    dataset_task = asyncio.create_task(ingest_dataset_stream())
-
-    print(f"🌐 WebSocket server on ws://{WS_HOST}:{WS_PORT}\n")
+    """Main entry point - starts WebSocket server and processes dataset"""
+    
+    print("\n" + "="*60)
+    print("  SOC ANALYST - SIMULATION MODE")
+    print("="*60)
+    print(f"🤖 AI Model: {MODEL}")
+    print(f"📁 Dataset: {DATASET_FILE}")
+    print(f"📝 Blocked IPs Log: {BLOCKED_IPS_FILE}")
+    print(f"🌐 WebSocket: ws://{WS_HOST}:{WS_PORT}")
+    print("="*60 + "\n")
+    
+    # Start WebSocket server
     async with websockets.serve(ws_handler, WS_HOST, WS_PORT):
-        await asyncio.Future()
+        print("✅ WebSocket server running")
+        print("⏳ Waiting for React UI to connect...\n")
+        
+        # Wait for at least one client
+        while len(connected_clients) == 0:
+            await asyncio.sleep(0.5)
+        
+        print(f"🎯 UI Connected! Starting analysis in 2 seconds...\n")
+        await asyncio.sleep(2)  # Give UI time to initialize
+        
+        # Process the dataset
+        await process_dataset()
+        
+        print("="*60)
+        print("✅ ANALYSIS COMPLETE")
+        print("="*60)
+        print("📊 Server remains active for UI interactions")
+        print("   Press Ctrl+C to stop the server")
+        print("="*60 + "\n")
+        
+        # Keep server alive indefinitely
+        try:
+            await asyncio.Future()  # Run forever
+        except asyncio.CancelledError:
+            print("\n👋 Server shutting down...")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\n\n🛑 Server stopped by user (Ctrl+C)\n")

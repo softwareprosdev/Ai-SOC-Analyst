@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Wifi, WifiOff, CheckCircle2, AlertTriangle, Activity, Clock, TrendingUp, Siren, Zap, Brain, FileSearch, Terminal, BrickWallShield, HatGlasses } from "lucide-react";
+import { Wifi, WifiOff, CheckCircle2, AlertTriangle, Activity, Clock, TrendingUp, Siren, Zap, Brain, FileSearch, Terminal, BrickWallShield, HatGlasses, Shield, Target, BrainCircuit, FilePen, BookText } from "lucide-react";
 
 const DEFAULT_HOST = "localhost";
 const DEFAULT_PORT = "8765";
@@ -77,7 +77,7 @@ export default function SOCPulseDashboard() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-3 bg-gradient-to-br from-blue-600 to-purple-600 rounded-xl shadow-2xl shadow-blue-900/50">
+            <div className="p-3 bg-gradient-to-br from-purple-950 to-purple-600 rounded-xl shadow-2xl shadow-blue-900/50">
               <HatGlasses className="w-8 h-8 text-white" />
             </div>
             <div>
@@ -213,7 +213,7 @@ export default function SOCPulseDashboard() {
                       )}
                       {batch.analysis?.false_positive_likelihood && (
                         <span className="text-xs text-slate-400 bg-slate-800 px-2 py-1 rounded">
-                          FP Risk: {batch.analysis.false_positive_likelihood}
+                          False Positive: {batch.analysis.false_positive_likelihood}
                         </span>
                       )}
                     </div>
@@ -226,7 +226,7 @@ export default function SOCPulseDashboard() {
                       <div className="flex gap-2 mt-2 flex-wrap">
                         {categories.fim > 0 && (
                           <span className="text-xs bg-blue-900/30 text-blue-300 px-2 py-1 rounded flex items-center gap-1">
-                            <FileSearch className="w-3 h-3" /> FIM: {categories.fim}
+                            <FilePen className="w-3 h-3" /> FIM: {categories.fim}
                           </span>
                         )}
                         {categories.sudo > 0 && (
@@ -266,8 +266,8 @@ export default function SOCPulseDashboard() {
                     {batch.analysis.reasoning && (
                       <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
                         <h3 className="text-sm font-bold text-blue-300 mb-2 flex items-center gap-2">
-                          <Brain className="w-4 h-4" />
-                          Chain-of-Thought Reasoning
+                          <BrainCircuit className="w-4 h-4" />
+                          Mistral-Nemo Reasoning
                         </h3>
                         <p className="text-sm text-slate-300 leading-relaxed italic">
                           {batch.analysis.reasoning}
@@ -280,7 +280,7 @@ export default function SOCPulseDashboard() {
                       <div className="bg-red-950/40 rounded-lg p-4 border border-red-800/40">
                         <h3 className="text-sm font-bold text-red-300 mb-2 flex items-center gap-2">
                           <AlertTriangle className="w-4 h-4" />
-                          Attack Narrative
+                          Attack Summary
                         </h3>
                         <p className="text-sm text-red-100 leading-relaxed">
                           {batch.analysis.attack_narrative}
@@ -357,7 +357,7 @@ export default function SOCPulseDashboard() {
                     {batch.analysis.remediation_playbook && (
                       <div className="bg-green-950/20 rounded-lg p-4 border border-green-800/40">
                         <h3 className="text-sm font-bold text-green-300 mb-3 flex items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4" />
+                          <BookText className="w-4 h-4" />
                           Remediation Playbook
                         </h3>
                         <ol className="space-y-2">
