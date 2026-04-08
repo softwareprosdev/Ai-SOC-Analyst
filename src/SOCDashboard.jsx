@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Wifi, WifiOff, CheckCircle2, AlertTriangle, Activity, Clock, TrendingUp, Siren, Zap, Brain, FileSearch, Terminal, BrickWallShield, HatGlasses, Shield, Target, BrainCircuit, FilePen, BookText } from "lucide-react";
+import { Wifi, WifiOff, CheckCircle2, AlertTriangle, Activity, Clock, TrendingUp, Siren, Zap, Brain, FileSearch, Terminal, BrickWallShield, HatGlasses, Shield, Target, BrainCircuit, FilePen, BookText, SearchAlert } from "lucide-react";
 
 const DEFAULT_HOST = "localhost";
 const DEFAULT_PORT = "8765";
@@ -218,7 +218,7 @@ export default function SOCPulseDashboard() {
                       )}
                     </div>
                     <p className={`text-sm ${isIncident ? "text-red-200" : isInsufficient ? "text-yellow-200" : "text-green-200"}`}>
-                      {batch.analysis?.summary}
+                      {batch.analysis?.incident_title}
                     </p>
                     
                     {/* Event Categories Preview */}
@@ -263,27 +263,27 @@ export default function SOCPulseDashboard() {
                   <div className="px-5 pb-5 border-t border-slate-700/50 space-y-4">
                     
                     {/* Chain of Thought Reasoning */}
-                    {batch.analysis.reasoning && (
+                    {batch.analysis.attack_summary && (
                       <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
                         <h3 className="text-sm font-bold text-blue-300 mb-2 flex items-center gap-2">
                           <BrainCircuit className="w-4 h-4" />
                           Mistral-Nemo Reasoning
                         </h3>
                         <p className="text-sm text-slate-300 leading-relaxed italic">
-                          {batch.analysis.reasoning}
+                          {batch.analysis.attack_summary}
                         </p>
                       </div>
                     )}
 
                     {/* Attack Narrative */}
-                    {batch.analysis.attack_narrative && (
-                      <div className="bg-red-950/40 rounded-lg p-4 border border-red-800/40">
+                    {batch.analysis.investigation_guide && (
+                      <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
                         <h3 className="text-sm font-bold text-red-300 mb-2 flex items-center gap-2">
-                          <AlertTriangle className="w-4 h-4" />
-                          Attack Summary
+                          <SearchAlert className="w-4 h-4" />
+                          Investigation Guide
                         </h3>
-                        <p className="text-sm text-red-100 leading-relaxed">
-                          {batch.analysis.attack_narrative}
+                        <p className="text-sm text-slate-200 leading-relaxed">
+                          {batch.analysis.investigation_guide}
                         </p>
                       </div>
                     )}
