@@ -94,6 +94,12 @@ async def analyze_alerts(alerts):
     window_end = alerts[-1].get('timestamp', 'Unknown') if len(alerts) > 0 else 'Unknown'
     
     print(f"\n🔬 ANALYZING {batch_id} ({len(alerts)} alerts)")
+
+    try:
+        with open ("business_context.txt", "r") as f:
+            business_context = f.read()
+    except FileNotFoundError:
+        business_context = "No business conetxt file was found"
     
     # ── Categorize events ──
     fim_events = []
@@ -155,7 +161,13 @@ async def analyze_alerts(alerts):
         category_summary += f"\n\n🔑 Authentication ({len(auth_events)} events):\n" + "\n".join(auth_events)
     
     # ── Enhanced Mistral Nemo Prompt ──
-    prompt = f"""You are an elite Tier-3 SOC Analyst and Lead Incident Responder. Your objective is to process raw security telemetry and produce a comprehensive forensic report.
+    prompt = f"""You are an elite Tier-3 SOC Analyst and Lead Incident Responder. Your objective is to process raw security telemetry and produce a comprehensive, business aware forensic report.
+
+================================================
+BUSINESS CONTEXT
+================================================
+
+{business_context}
 
 ================================================
 TIME WINDOW: {window_start} → {window_end}
@@ -212,9 +224,9 @@ OUTPUT FORMAT respond with ONLY valid JSON:
   "incident_title": "A breif 1 sentence summary of the attack"
   "attack_summary": "A comprehensive detailed explanation of the attack sequence, explicitly highlighting the entry point, lateral movement, the attacker's intent, and the ultimate business impact.",
   "investigation_guide": [
-    "Blast Radius: [Specific systems or data to check based on Business Context]",
-    "Hunt Query: [A specific query or log file to manually review to find missing evidence]",
-    "Next Steps: [What the attacker is likely to do next and where to look for it]"
+    "Blast Radius: [Explain the scope]. Query to run: [Generate the exact SIEM or grep query needed to find this]",
+    "Hunt Query: [Explain what to look for]. Query to run: [Generate the exact bash or log analysis command needed]",
+    "Next Steps: [Predict the attacker's next move and intent based on MITRE]."
   ] or null,
   "mitre_techniques": [
     {{"id": "T####", "name": "Technique Name", "justification": "Why this technique applies to observed events"}}
@@ -227,8 +239,8 @@ OUTPUT FORMAT respond with ONLY valid JSON:
   }} or null,
   "blocking_rationale": "Explain your decision to block (or not block) specific IPs",
   "remediation_playbook": [
-    "Immediate Action: [Specific Action] on [Specific Hostname] concerning [Specific User/IP]",
-    "Long-Term Fix: Implement [Specific Security Control] to prevent future [Specific Attack Vector]"
+    "Immediate Action: [Explain the specific containment action]. Command: [Generate the exact, context-aware bash command to execute this action]",
+    "Long-Term Fix: [Explain the specific security control]. Command: [Generate the exact configuration command needed]"
   ] or null,
   "priority": "Critical" | "High" | "Medium" | "Low",
   "false_positive_likelihood": "Low" | "Medium" | "High"

@@ -275,16 +275,21 @@ export default function SOCPulseDashboard() {
                       </div>
                     )}
 
-                    {/* Attack Narrative */}
+                    {/* Investigation Guide */}
                     {batch.analysis.investigation_guide && (
                       <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
-                        <h3 className="text-sm font-bold text-red-300 mb-2 flex items-center gap-2">
+                        <h3 className="text-sm font-bold text-red-400 mb-2 flex items-center gap-2">
                           <SearchAlert className="w-4 h-4" />
                           Investigation Guide
                         </h3>
-                        <p className="text-sm text-slate-200 leading-relaxed">
-                          {batch.analysis.investigation_guide}
-                        </p>
+                        <ol className="space-y-2">
+                          {batch.analysis.investigation_guide.map((step, i) => (
+                            <li key={i} className="text-sm text-green-100 flex gap-3">
+                              <span className="text-red-400 font-bold min-w-[20px]">{i + 1}.</span>
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ol>
                       </div>
                     )}
 
