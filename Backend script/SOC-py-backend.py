@@ -23,19 +23,19 @@ processing_times = []
 # WEBSOCKET SERVER
 # ══════════════════════════════════════════════
 async def ws_handler(websocket):
-    print(f"🖥️  UI connected from {websocket.remote_address}")
+    print(f"  UI connected from {websocket.remote_address}")
     connected_clients.add(websocket)
     try:
         # Keep connection alive indefinitely
         await websocket.wait_closed()
     finally:
         connected_clients.discard(websocket)
-        print("🖥️  UI disconnected")
+        print("  UI disconnected")
 
 async def broadcast(payload: dict):
     """Send data to all connected WebSocket clients"""
     if not connected_clients:
-        print("⚠️  No connected clients to broadcast to")
+        print("  No connected clients to broadcast to")
         return
     
     msg = json.dumps(payload)
@@ -44,10 +44,10 @@ async def broadcast(payload: dict):
     for client in connected_clients:
         try:
             await client.send(msg)
-            print(f"   ✅ Sent to {client.remote_address}")
+            print(f"   Sent to {client.remote_address}")
         except websockets.exceptions.ConnectionClosed:
             disconnected.add(client)
-            print(f"   ⚠️  Client {client.remote_address} disconnected")
+            print(f"    Client {client.remote_address} disconnected")
     
     # Clean up disconnected clients
     for client in disconnected:
@@ -61,7 +61,7 @@ def block_ip_to_file(agent_id, src_ip):
     Simulated blocking: Write IP to blocked_ips.txt instead of Wazuh API
     """
     if not src_ip or src_ip == "Unknown" or src_ip == "N/A":
-        print(f"      ⚠️  Skipping invalid IP: {src_ip}")
+        print(f"       Skipping invalid IP: {src_ip}")
         return False
     
     try:
@@ -70,11 +70,11 @@ def block_ip_to_file(agent_id, src_ip):
         with open(BLOCKED_IPS_FILE, "a") as f:
             f.write(f"{timestamp} | Agent: {agent_id} | IP: {src_ip} | Status: BLOCKED\n")
         
-        print(f"      ✅ IP {src_ip} blocked (logged to {BLOCKED_IPS_FILE})")
+        print(f"      IP {src_ip} blocked (logged to {BLOCKED_IPS_FILE})")
         return True
         
     except Exception as e:
-        print(f"      ❌ Failed to log blocked IP {src_ip}: {e}")
+        print(f"      Failed to log blocked IP {src_ip}: {e}")
         return False
 
 # ══════════════════════════════════════════════
@@ -152,13 +152,13 @@ async def analyze_alerts(alerts):
     # Build category summary
     category_summary = "EVENT CATEGORIZATION:\n"
     if fim_events:
-        category_summary += f"\n📁 File Integrity ({len(fim_events)} events):\n" + "\n".join(fim_events)
+        category_summary += f"\n File Integrity ({len(fim_events)} events):\n" + "\n".join(fim_events)
     if sudo_events:
-        category_summary += f"\n\n🔐 Privilege Escalation ({len(sudo_events)} events):\n" + "\n".join(sudo_events)
+        category_summary += f"\n\n Privilege Escalation ({len(sudo_events)} events):\n" + "\n".join(sudo_events)
     if terminal_commands:
-        category_summary += f"\n\n💻 Commands ({len(terminal_commands)} events):\n" + "\n".join(terminal_commands)
+        category_summary += f"\n\n Commands ({len(terminal_commands)} events):\n" + "\n".join(terminal_commands)
     if auth_events:
-        category_summary += f"\n\n🔑 Authentication ({len(auth_events)} events):\n" + "\n".join(auth_events)
+        category_summary += f"\n\n Authentication ({len(auth_events)} events):\n" + "\n".join(auth_events)
     
     # ── Enhanced Mistral Nemo Prompt ──
     prompt = f"""You are an elite Tier-3 SOC Analyst and Lead Incident Responder. Your objective is to process raw security telemetry and produce a comprehensive, business aware forensic report.
@@ -216,6 +216,37 @@ STEP 4 - IP BLOCKING DECISION:
 - Provide clear rationale for blocking decision
 
 ================================================
+EXAMPLE OF A PERFECT, NON-HALLUCINATED RESPONSE:
+(Use this exact tone, precision, and backtick formatting. Do NOT copy this data, only the style).
+================================================
+{{
+  "status": "Incident",
+  "confidence": 95,
+  "attack_summary": "An external attacker breached the DMZ web server and executed commands as the www-data user. They performed initial reconnaissance and attempted to access system account information, indicating intent for privilege escalation.",
+  "investigation_guide": [
+    "Blast Radius: Check for other compromised web nodes. Query to run: `grep '198.51.100.22' /var/log/nginx/access.log`",
+    "Hunt Query: Look for reverse shell execution. Query to run: `grep 'www-data' /var/log/auth.log | grep 'bash -i'`",
+    "Next Steps: The attacker will likely attempt to download privilege escalation scripts (e.g., LinPEAS) or dump the shadow file."
+  ],
+  "mitre_techniques": [
+    {{"id": "T1059.004", "name": "Command and Scripting Interpreter: Unix Shell", "justification": "Executed bash commands like whoami and cat."}}
+  ],
+  "affected_assets": ["MSc-Web-Node"],
+  "indicators_of_compromise": {{
+    "ips": ["198.51.100.22"],
+    "commands": ["/usr/bin/whoami", "/usr/bin/cat /etc/passwd"],
+    "files": ["/etc/passwd (Read access attempted)"]
+  }},
+  "blocking_rationale": "198.51.100.22 is an external IP actively executing reconnaissance commands post-exploitation. Immediate perimeter block is required.",
+  "remediation_playbook": [
+    "Immediate Action: Terminate active sessions for the compromised web user. Command: `sudo pkill -u www-data`",
+    "Long-Term Fix: Restrict read permissions on sensitive files. Command: `sudo chmod 644 /etc/passwd`"
+  ],
+  "priority": "High",
+  "false_positive_likelihood": "Low"
+}}
+
+================================================
 OUTPUT FORMAT respond with ONLY valid JSON:
 ================================================
 {{
@@ -254,19 +285,24 @@ ANTI-HALLUCINATION RULES:
 - Only include IPs in "ips" array if confidence >80%"""
 
     try:
-        print("   ⏳ Sending to Mistral Nemo (non-blocking)...")
+        print("   Sending to Mistral Nemo (non-blocking)...")
         
         # CRITICAL FIX: Use asyncio.to_thread to prevent event loop blocking
         response = await asyncio.to_thread(
             ollama.chat,
             model=MODEL,
             messages=[{'role': 'user', 'content': prompt}],
-            options={"temperature": 0.2}
+            format= 'json',
+            options={
+                "temperature": 0.0,
+                "top_p": 0.1,
+                "num_ctx": 8192
+                }
         )
         
         ai_response = response["message"]["content"].strip()
         
-        print("   📝 Received AI response, parsing...")
+        print("   Received AI response, parsing...")
         
         # Clean markdown code blocks
         if ai_response.startswith('```'):
@@ -278,7 +314,7 @@ ANTI-HALLUCINATION RULES:
         processing_time = time.time() - start_time
         processing_times.append(processing_time)
         
-        print(f"   ✅ Analysis Complete: {analysis['status']} "
+        print(f"   Analysis Complete: {analysis['status']} "
               f"(Confidence: {analysis.get('confidence', 0)}%) "
               f"in {processing_time:.2f}s")
         
@@ -289,8 +325,8 @@ ANTI-HALLUCINATION RULES:
             
             iocs = analysis['indicators_of_compromise']
             if iocs.get('ips'):
-                print(f"\n   🚨 AI RECOMMENDS BLOCKING {len(iocs['ips'])} IP(s)")
-                print(f"   📝 Rationale: {analysis.get('blocking_rationale', 'Not provided')}")
+                print(f"\n   AI RECOMMENDS BLOCKING {len(iocs['ips'])} IP(s)")
+                print(f"   Rationale: {analysis.get('blocking_rationale', 'Not provided')}")
                 
                 for ip in iocs['ips']:
                     # Find agent from alerts
@@ -323,7 +359,7 @@ ANTI-HALLUCINATION RULES:
         return batch_result
         
     except json.JSONDecodeError as e:
-        print(f"   ❌ JSON Parse Error: {e}")
+        print(f"   JSON Parse Error: {e}")
         print(f"   Raw AI response (first 500 chars):\n{ai_response[:500]}...")
         
         return {
@@ -339,7 +375,7 @@ ANTI-HALLUCINATION RULES:
         }
         
     except Exception as e:
-        print(f"   ❌ Analysis Error: {e}")
+        print(f"   Analysis Error: {e}")
         import traceback
         traceback.print_exc()
         
@@ -363,28 +399,28 @@ async def process_dataset():
         with open(DATASET_FILE, 'r') as f:
             alerts = json.load(f)
         
-        print(f"\n📂 Loaded {len(alerts)} alerts from {DATASET_FILE}")
+        print(f"\n Loaded {len(alerts)} alerts from {DATASET_FILE}")
         
         # Analyze
         result = await analyze_alerts(alerts)
         
         if result:
-            print(f"\n📤 Broadcasting analysis to {len(connected_clients)} client(s)...")
+            print(f"\n Broadcasting analysis to {len(connected_clients)} client(s)...")
             await broadcast(result)
-            print("✅ Broadcast complete\n")
+            print(" Broadcast complete\n")
         else:
-            print("❌ Analysis failed, nothing to broadcast\n")
+            print(" Analysis failed, nothing to broadcast\n")
         
     except FileNotFoundError:
-        print(f"\n❌ ERROR: Dataset file '{DATASET_FILE}' not found!")
+        print(f"\n ERROR: Dataset file '{DATASET_FILE}' not found!")
         print("   Please ensure dataset.json exists in the same directory.\n")
         
     except json.JSONDecodeError as e:
-        print(f"\n❌ ERROR: Invalid JSON in {DATASET_FILE}")
+        print(f"\n ERROR: Invalid JSON in {DATASET_FILE}")
         print(f"   Details: {e}\n")
         
     except Exception as e:
-        print(f"\n❌ ERROR: Failed to process dataset")
+        print(f"\n ERROR: Failed to process dataset")
         print(f"   Details: {e}\n")
         import traceback
         traceback.print_exc()
@@ -413,7 +449,7 @@ async def main():
         while len(connected_clients) == 0:
             await asyncio.sleep(0.5)
         
-        print(f"🎯 UI Connected! Starting analysis in 2 seconds...\n")
+        print(f" UI Connected! Starting analysis in 2 seconds...\n")
         await asyncio.sleep(2)  # Give UI time to initialize
         
         # Process the dataset
