@@ -1,0 +1,35 @@
+=============================================================================
+COMPANY: NUXY E-COMMERCE
+DOCUMENT: SOC ASSET INVENTORY & INCIDENT RESPONSE Rules
+=============================================================================
+
+[ 1. NETWORK TOPOLOGY & TRUST ZONES ]
+- External WAN (Untrusted): Treat all external IPs as hostile. Default deny inbound.
+- Corporate LAN (Trusted): 192.168.1.x to 192.168.63.x. Standard user endpoints.
+- DevOps Enclave (High Trust): 192.168.64.x subnet. Highly restricted access. Contains infrastructure management tools, domain management jumpservers, and CI/CD pipelines.
+
+[ 2. ASSET PROFILES ]
+
+ASSET ID: WIN-C1OEL3I2PV8
+- IP Address: 192.168.64.6
+- Zone: DevOps Enclave
+- Role: Primary DevOps & Infrastructure Jump Server.
+- Business Criticality: TIER 1 (Critical).
+- Data Profile: This machine caches Tier-0 administrative credentials in memory (LSASS) and has unrestricted RPC/SMB access to production servers. 
+- IR Rules of Engagement: 
+  * IMMEDIATE ISOLATION REQUIRED if credential dumping or memory scraping is detected.
+  * DO NOT reboot the machine during an active incident, as forensic memory artifacts will be lost.
+  * Investigation priority: Determine if the attacker successfully dumped credentials, established persistence (Startup folders / Registry Run keys), or downloaded external C2 frameworks.
+
+[ 3. USER PROFILES & ANOMALY BASELINES ]
+- Account: AmineMSc
+- Privilege Level: Local Administrator.
+- Expected Behavior: This user frequently uses PowerShell for benign system administration and may occasionally use development tools (e.g., csc.exe).
+- Hostile Anomalies: 
+  * While PowerShell usage is normal, obfuscated (Base64) PowerShell, bypassing execution policies (`-exec bypass`), or spawning hidden windows is strictly hostile.
+  * Downloading files to `C:\Windows\Temp\` or `C:\Users\AmineMSc\AppData\Local\Temp\` via native binaries (curl, certutil, bitsadmin) is an immediate Indicator of Compromise (IoC) for Ingress Tool Transfer.
+
+[ 4. COMPLIANCE & ESCALATION TRIGGERS ]
+- SEV-1 Identity Breach: Any process (e.g., procdump, mimikatz, rundll32 targeting comsvcs.dll) attempting to access or dump the `lsass.exe` memory space implies a complete domain credential compromise.
+- Defense Evasion: Attackers masquerading malicious tools as legitimate Windows binaries (e.g., renaming cmd.exe to svchost.exe) or tampering with the Windows Registry (`HKLM\SYSTEM\CurrentControlSet`) must be flagged as an Advanced Persistent Threat (APT) intrusion.
+- Action: If a SEV-1 breach is detected, the AI must explicitly recommend disabling the 'AmineMSc' account in Active Directory and revoking all active Kerberos tickets.

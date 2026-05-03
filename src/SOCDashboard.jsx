@@ -221,23 +221,60 @@ export default function SOCPulseDashboard() {
                       {batch.analysis?.incident_title}
                     </p>
                     
-                    {/* Event Categories Preview */}
+                    {/* Event Categories Preview — prefers Windows-native keys, falls back to legacy */}
                     {Object.keys(categories).length > 0 && (
                       <div className="flex gap-2 mt-2 flex-wrap">
-                        {categories.fim > 0 && (
-                          <span className="text-xs bg-blue-900/30 text-blue-300 px-2 py-1 rounded flex items-center gap-1">
-                            <FilePen className="w-3 h-3" /> FIM: {categories.fim}
+                        {/* Windows-native badges (rendered when present) */}
+                        {categories.credential_access > 0 && (
+                          <span className="text-xs bg-red-900/40 text-red-300 px-2 py-1 rounded flex items-center gap-1">
+                            <Target className="w-3 h-3" /> Cred Access: {categories.credential_access}
                           </span>
                         )}
-                        {categories.sudo > 0 && (
+                        {categories.registry > 0 && (
                           <span className="text-xs bg-purple-900/30 text-purple-300 px-2 py-1 rounded flex items-center gap-1">
-                            <Shield className="w-3 h-3" /> Sudo: {categories.sudo}
+                            <Shield className="w-3 h-3" /> Registry: {categories.registry}
                           </span>
                         )}
-                        {categories.commands > 0 && (
-                          <span className="text-xs bg-orange-900/30 text-orange-300 px-2 py-1 rounded flex items-center gap-1">
-                            <Terminal className="w-3 h-3" /> Cmds: {categories.commands}
+                        {categories.script_chaining > 0 && (
+                          <span className="text-xs bg-pink-900/30 text-pink-300 px-2 py-1 rounded flex items-center gap-1">
+                            <Terminal className="w-3 h-3" /> PS Chain: {categories.script_chaining}
                           </span>
+                        )}
+                        {categories.file_drop > 0 && (
+                          <span className="text-xs bg-blue-900/30 text-blue-300 px-2 py-1 rounded flex items-center gap-1">
+                            <FilePen className="w-3 h-3" /> File Drop: {categories.file_drop}
+                          </span>
+                        )}
+                        {categories.process_exec > 0 && (
+                          <span className="text-xs bg-orange-900/30 text-orange-300 px-2 py-1 rounded flex items-center gap-1">
+                            <Terminal className="w-3 h-3" /> Process Exec: {categories.process_exec}
+                          </span>
+                        )}
+                        {categories.network > 0 && (
+                          <span className="text-xs bg-cyan-900/30 text-cyan-300 px-2 py-1 rounded flex items-center gap-1">
+                            <Activity className="w-3 h-3" /> Network: {categories.network}
+                          </span>
+                        )}
+                        {/* Legacy Linux-style badges (only render if Windows keys are all absent) */}
+                        {!categories.credential_access && !categories.registry && !categories.file_drop &&
+                         !categories.script_chaining && !categories.process_exec && !categories.network && (
+                          <>
+                            {categories.fim > 0 && (
+                              <span className="text-xs bg-blue-900/30 text-blue-300 px-2 py-1 rounded flex items-center gap-1">
+                                <FilePen className="w-3 h-3" /> FIM: {categories.fim}
+                              </span>
+                            )}
+                            {categories.sudo > 0 && (
+                              <span className="text-xs bg-purple-900/30 text-purple-300 px-2 py-1 rounded flex items-center gap-1">
+                                <Shield className="w-3 h-3" /> Sudo: {categories.sudo}
+                              </span>
+                            )}
+                            {categories.commands > 0 && (
+                              <span className="text-xs bg-orange-900/30 text-orange-300 px-2 py-1 rounded flex items-center gap-1">
+                                <Terminal className="w-3 h-3" /> Cmds: {categories.commands}
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -315,15 +352,15 @@ export default function SOCPulseDashboard() {
 
                     {/* IOCs Grid */}
                     {batch.analysis.indicators_of_compromise && (
-                      <div className="grid grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                         {batch.analysis.indicators_of_compromise.ips && batch.analysis.indicators_of_compromise.ips.length > 0 && (
-                          <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
+                          <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700 min-w-0 overflow-hidden">
                             <h3 className="text-xs font-bold text-slate-400 mb-2">Malicious IPs</h3>
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0">
                               {batch.analysis.indicators_of_compromise.ips.map((ip, i) => (
-                                <div key={i} className="text-xs font-mono text-red-300 flex items-center gap-2">
-                                  <Target className="w-3 h-3" />
-                                  {ip}
+                                <div key={i} className="text-xs font-mono text-red-300 flex items-center gap-2 break-all">
+                                  <Target className="w-3 h-3 flex-shrink-0" />
+                                  <span className="break-all">{ip}</span>
                                 </div>
                               ))}
                             </div>
@@ -331,24 +368,24 @@ export default function SOCPulseDashboard() {
                         )}
                         
                         {batch.analysis.indicators_of_compromise.commands && batch.analysis.indicators_of_compromise.commands.length > 0 && (
-                          <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
+                          <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700 min-w-0 overflow-hidden">
                             <h3 className="text-xs font-bold text-slate-400 mb-2">Suspicious Commands</h3>
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0">
                               {batch.analysis.indicators_of_compromise.commands.map((cmd, i) => (
-                                <div key={i} className="text-xs font-mono text-yellow-300 bg-yellow-900/10 px-2 py-1 rounded">
+                                <pre key={i} className="text-xs font-mono text-yellow-300 bg-yellow-900/10 px-2 py-1 rounded whitespace-pre-wrap break-all max-w-full m-0">
                                   {cmd}
-                                </div>
+                                </pre>
                               ))}
                             </div>
                           </div>
                         )}
                         
                         {batch.analysis.indicators_of_compromise.files && batch.analysis.indicators_of_compromise.files.length > 0 && (
-                          <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
+                          <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700 min-w-0 overflow-hidden">
                             <h3 className="text-xs font-bold text-slate-400 mb-2">Modified Files</h3>
-                            <div className="space-y-1">
+                            <div className="space-y-1 min-w-0">
                               {batch.analysis.indicators_of_compromise.files.map((file, i) => (
-                                <div key={i} className="text-xs font-mono text-purple-300">
+                                <div key={i} className="text-xs font-mono text-purple-300 break-all">
                                   {file}
                                 </div>
                               ))}
@@ -380,9 +417,9 @@ export default function SOCPulseDashboard() {
                     {batch.analysis.affected_assets && batch.analysis.affected_assets.length > 0 && (
                       <div className="bg-slate-900/50 rounded-lg p-4 border border-slate-700">
                         <h3 className="text-xs font-bold text-slate-400 mb-2">Affected Assets</h3>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-2 min-w-0">
                           {batch.analysis.affected_assets.map((asset, i) => (
-                            <span key={i} className="px-3 py-1 bg-slate-800 text-slate-300 rounded text-xs font-mono border border-slate-700">
+                            <span key={i} className="px-3 py-1 bg-slate-800 text-slate-300 rounded text-xs font-mono border border-slate-700 break-all max-w-full">
                               {asset}
                             </span>
                           ))}
