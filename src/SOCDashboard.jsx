@@ -211,11 +211,19 @@ export default function SOCPulseDashboard() {
                           </span>
                         </>
                       )}
-                      {batch.analysis?.false_positive_likelihood && (
-                        <span className="text-xs text-slate-400 bg-slate-800 px-2 py-1 rounded">
-                          False Positive: {batch.analysis.false_positive_likelihood}
-                        </span>
-                      )}
+                      {batch.analysis?.false_positive_likelihood && (isIncident || isInsufficient) && (() => {
+                        const fp = batch.analysis.false_positive_likelihood;
+                        const tone = fp === "Low"
+                          ? "text-green-300 bg-green-900/30"
+                          : fp === "Medium"
+                          ? "text-amber-300 bg-amber-900/30"
+                          : "text-orange-300 bg-orange-900/30";
+                        return (
+                          <span className={`text-xs px-2 py-1 rounded ${tone}`}>
+                            False Positive Risk: {fp}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <p className={`text-sm ${isIncident ? "text-red-200" : isInsufficient ? "text-yellow-200" : "text-green-200"}`}>
                       {batch.analysis?.incident_title}
@@ -295,7 +303,22 @@ export default function SOCPulseDashboard() {
                   </div>
                 </button>
 
-                {/* Detailed Analysis */}
+                {/* Healthy verdict — show reasoning only (no full investigation/MITRE/IOC panels) */}
+                {isOpen && !isIncident && !isInsufficient && batch.analysis?.attack_summary && (
+                  <div className="px-5 pb-5 border-t border-green-800/40">
+                    <div className="bg-green-950/30 rounded-lg p-4 border border-green-800/40 mt-4">
+                      <h3 className="text-sm font-bold text-green-300 mb-2 flex items-center gap-2">
+                        <BrainCircuit className="w-4 h-4" />
+                        Why this batch is benign
+                      </h3>
+                      <p className="text-sm text-green-100/90 leading-relaxed">
+                        {batch.analysis.attack_summary}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Detailed Analysis (Incident / Insufficient Data) */}
                 {isOpen && (isIncident || isInsufficient) && (
                   <div className="px-5 pb-5 border-t border-slate-700/50 space-y-4">
                     

@@ -1,35 +1,53 @@
-=============================================================================
-COMPANY: NUXY E-COMMERCE
-DOCUMENT: SOC ASSET INVENTORY & INCIDENT RESPONSE Rules
-=============================================================================
+# NUXY Pay — SOC Context for Windows-TARGET
 
-[ 1. NETWORK TOPOLOGY & TRUST ZONES ]
-- External WAN (Untrusted): Treat all external IPs as hostile. Default deny inbound.
-- Corporate LAN (Trusted): 192.168.1.x to 192.168.63.x. Standard user endpoints.
-- DevOps Enclave (High Trust): 192.168.64.x subnet. Highly restricted access. Contains infrastructure management tools, domain management jumpservers, and CI/CD pipelines.
+NUXY Pay is the payments arm of NUXY E-Commerce. We process around £40M/month in card-not-present transactions, so we're a PCI-DSS Level 1 service provider and FCA-regulated. Any breach of the cardholder data environment (CDE) means a 72-hour ICO notification clock and likely an FCA Principle 11 disclosure. SOC platform is Wazuh 4.x on OpenSearch; AD domain is `NUXY-ECOMMERCE.LOCAL`.
 
-[ 2. ASSET PROFILES ]
+## The host: Windows-TARGET (also logged as WIN-C1OEL3I2PV8)
 
-ASSET ID: WIN-C1OEL3I2PV8
-- IP Address: 192.168.64.6
-- Zone: DevOps Enclave
-- Role: Primary DevOps & Infrastructure Jump Server.
-- Business Criticality: TIER 1 (Critical).
-- Data Profile: This machine caches Tier-0 administrative credentials in memory (LSASS) and has unrestricted RPC/SMB access to production servers. 
-- IR Rules of Engagement: 
-  * IMMEDIATE ISOLATION REQUIRED if credential dumping or memory scraping is detected.
-  * DO NOT reboot the machine during an active incident, as forensic memory artifacts will be lost.
-  * Investigation priority: Determine if the attacker successfully dumped credentials, established persistence (Startup folders / Registry Run keys), or downloaded external C2 frameworks.
+- **IP:** 192.168.64.6, in the DevOps Enclave (Tier 0, 192.168.64.0/24)
+- **OS / role:** Windows Server 2022. Primary jump server for the platform team — used to RDP into production payment hosts, manage AD, and trigger CI/CD.
+- **Why it matters:** caches Tier-0 admin creds in LSASS, has unrestricted RPC/SMB/WinRM into production, and is in `Domain Admins`. Compromise here = compromise of the CDE.
+- **Installed:** PowerShell 7, Git, Docker Desktop, .NET Framework 4.8 + .NET 6/8 SDK, Wazuh agent v4.7.
 
-[ 3. USER PROFILES & ANOMALY BASELINES ]
-- Account: AmineMSc
-- Privilege Level: Local Administrator.
-- Expected Behavior: This user frequently uses PowerShell for benign system administration and may occasionally use development tools (e.g., csc.exe).
-- Hostile Anomalies: 
-  * While PowerShell usage is normal, obfuscated (Base64) PowerShell, bypassing execution policies (`-exec bypass`), or spawning hidden windows is strictly hostile.
-  * Downloading files to `C:\Windows\Temp\` or `C:\Users\AmineMSc\AppData\Local\Temp\` via native binaries (curl, certutil, bitsadmin) is an immediate Indicator of Compromise (IoC) for Ingress Tool Transfer.
+## What's normal on this host (do NOT flag these on their own)
 
-[ 4. COMPLIANCE & ESCALATION TRIGGERS ]
-- SEV-1 Identity Breach: Any process (e.g., procdump, mimikatz, rundll32 targeting comsvcs.dll) attempting to access or dump the `lsass.exe` memory space implies a complete domain credential compromise.
-- Defense Evasion: Attackers masquerading malicious tools as legitimate Windows binaries (e.g., renaming cmd.exe to svchost.exe) or tampering with the Windows Registry (`HKLM\SYSTEM\CurrentControlSet`) must be flagged as an Advanced Persistent Threat (APT) intrusion.
-- Action: If a SEV-1 breach is detected, the AI must explicitly recommend disabling the 'AmineMSc' account in Active Directory and revoking all active Kerberos tickets.
+- **.NET native image generation:** `C:\Windows\Microsoft.NET\Framework\v4.0.30319\mscorsvw.exe` running as `NT AUTHORITY\SYSTEM`, writing assemblies into `C:\Windows\assembly\NativeImages_v4.0.30319_*\Temp\*.dll`. Wazuh rule R92205 (`Executable file dropped in folder commonly used by malware`) will fire on these with MITRE T1570 — that mapping is a **known false positive** for this host. Treat these events as benign.
+- **Windows servicing** by `TrustedInstaller.exe` writing into `WinSxS\` or `System32\`.
+- **Defender** (`MsMpEng.exe`) scanning and signature updates.
+- **AmineMSc** using PowerShell during business hours (08:00–19:00 UTC) for routine admin: `Get-ADUser`, `Get-Process`, restarting services, editing config, occasional `Remove-Item -Force -Recurse` on stale temp folders.
+- **Read-only SecEdit** (`secedit /export`) for monthly policy review.
+
+## AmineMSc — the only interactive user
+
+Local Admin on this host, member of `DevOps-Admins` and `Domain Admins` (Tier 0). Smartcard-only auth; off-hours interactive logon needs manager approval and is logged separately. PowerShell during business hours is routine — what's hostile is the **how**, not the fact of PowerShell.
+
+## Hostile patterns (auto-escalate to incident)
+
+- **Obfuscated PowerShell:** `-EncodedCommand` / `-enc`, base64 blobs, `-ExecutionPolicy Bypass`, `-WindowStyle Hidden`, or `Invoke-WebRequest` / `certutil` / `bitsadmin` pulling payloads into Temp directories.
+- **UAC bypass tooling:** `sdclt.exe` with custom command associations, `fodhelper.exe`, `eventvwr.exe` with HKCU hijacks, `cmstp.exe` with INF files.
+- **Persistence writes:** `HKLM\...\Run`, `HKCU\...\Run`, `RunOnceEx`, `Winlogon\Shell`, `Winlogon\Userinit`, `BootVerificationProgram`, or anything copied into the Startup folder.
+- **Credential dumping:** anything touching `lsass.exe` memory — `procdump`, `mimikatz`, `pypykatz`, `nanodump`, `xordump`, `comsvcs.dll` via rundll32, `createdump`. Treat as SEV-1.
+- **Defense evasion:** masquerading binaries as Windows components, `wevtutil cl`, large-scale deletes targeting log paths.
+- **Discovery bursts** outside business hours: `net group "Domain Admins"`, `Get-ADUser -Filter *`, `nltest /domain_trusts`, `quser`, `arp -a` in rapid succession.
+
+## Ambiguous patterns (need analyst judgement, not auto-incident)
+
+Several behaviours can go either way on this host. The model should weigh them, not auto-escalate:
+
+- **File deletion** (T1070.004) by AmineMSc is ambiguous on its own — they routinely clean temp/build dirs. It only becomes hostile when chained with log clearing, persistence, or credential staging.
+- **SecEdit:** read-only `/export` is routine; `/import` or `/configure` modifying templates without a change ticket is hostile.
+- **Single PowerShell invocations** are routine; **PowerShell spawning PowerShell, or PowerShell → cmd.exe → credential-dumping tool**, is hostile.
+- **Time of day:** business hours skews benign, off-hours skews hostile.
+
+## Response actions
+
+- **SEV-1 (LSASS access or persistence on Tier 0):** isolate via `Disable-NetAdapter`, snapshot the host (preserve memory — do NOT reboot), disable `AmineMSc` in AD, run `klist purge`, force Tier-0 password rotation. Trigger PCI Req 12.10 IR. Start the 72-hour UK GDPR clock if cardholder data exposure is plausible.
+- **SEV-2 (defense evasion / registry tampering on Tier 0):** isolate, snapshot, PCI Req 12.10 IR.
+- **SEV-3 (suspicious but inconclusive):** open ticket, contact AmineMSc out-of-band to verify, do not isolate until confirmed hostile.
+
+## Hunt query style
+
+Wazuh on OpenSearch — KQL/Lucene preferred. Examples:
+`agent.name: "Windows-TARGET" AND data.win.eventdata.image: "*\\powershell.exe" AND data.win.eventdata.commandLine: "*-enc*"`
+`data.win.eventdata.targetObject: "*\\Run\\*" AND data.win.eventdata.user: "NUXY-ECOMMERCE\\AmineMSc"`
+For local follow-up: `Get-WinEvent -LogName "Microsoft-Windows-Sysmon/Operational" -FilterHashtable @{Id=1}`.

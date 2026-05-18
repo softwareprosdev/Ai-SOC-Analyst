@@ -12,7 +12,7 @@ from datetime import datetime
 WS_HOST = "0.0.0.0"
 WS_PORT = 8765
 MODEL = "mistral-nemo:12b-instruct-2407-q4_K_M"
-DATASET_FILE = "slice_4_filtered.json"
+DATASET_FILE = "pretty/raw_baseline_idle.json"
 BLOCKED_IPS_FILE = "blocked_ips.txt"
 
 # Global State
@@ -80,6 +80,10 @@ def normalize_alert(a: dict) -> dict:
     agent = a.get("agent", {}) if isinstance(a.get("agent"), dict) else {}
     data = a.get("data", {}) if isinstance(a.get("data"), dict) else {}
     mitre = rule.get("mitre", {}) if isinstance(rule.get("mitre"), dict) else {}
+    # Windows audit-log shape (EID 4688 / 4663 / 4657) lives at data.win.eventdata
+    win = data.get("win", {}) if isinstance(data.get("win"), dict) else {}
+    ed  = win.get("eventdata", {}) if isinstance(win.get("eventdata"), dict) else {}
+    sys_ = win.get("system", {}) if isinstance(win.get("system"), dict) else {}
 
     return {
         "timestamp": _first(a.get("timestamp"), default="N/A"),
@@ -90,16 +94,16 @@ def normalize_alert(a: dict) -> dict:
         "mitre_ids": _first(a.get("mitre_ids"), mitre.get("id"), default=[]) if isinstance(_first(a.get("mitre_ids"), mitre.get("id"), default=[]), list) else [],
         "host": _first(a.get("host"), agent.get("name"), default="Unknown"),
         "host_ip": _first(a.get("host_ip"), agent.get("ip"), default="N/A"),
-        "user": _first(a.get("user"), data.get("user"), default="N/A"),
-        "process": _first(a.get("process"), default="N/A"),
-        "command_line": _first(a.get("command_line"), data.get("command"), default="N/A"),
-        "parent_process": _first(a.get("parent_process"), default="N/A"),
-        "parent_command": _first(a.get("parent_command"), default="N/A"),
-        "target_file": _first(a.get("target_file"), default="N/A"),
-        "src_ip": _first(a.get("src_ip"), data.get("srcip"), default="N/A"),
-        "dest_ip": _first(a.get("destinationIp"), a.get("dest_ip"), default="N/A"),
-        "dest_port": _first(a.get("destination_port"), a.get("dest_port"), default="N/A"),
-        "sysmon_event_id": _first(a.get("sysmon_event_id"), default="N/A"),
+        "user": _first(a.get("user"), data.get("user"), ed.get("subjectUserName"), default="N/A"),
+        "process": _first(a.get("process"), ed.get("newProcessName"), ed.get("image"), default="N/A"),
+        "command_line": _first(a.get("command_line"), data.get("command"), ed.get("commandLine"), default="N/A"),
+        "parent_process": _first(a.get("parent_process"), ed.get("parentProcessName"), ed.get("parentImage"), default="N/A"),
+        "parent_command": _first(a.get("parent_command"), ed.get("parentCommandLine"), default="N/A"),
+        "target_file": _first(a.get("target_file"), ed.get("targetFilename"), ed.get("objectName"), default="N/A"),
+        "src_ip": _first(a.get("src_ip"), data.get("srcip"), ed.get("sourceIp"), default="N/A"),
+        "dest_ip": _first(a.get("destinationIp"), a.get("dest_ip"), ed.get("destinationIp"), default="N/A"),
+        "dest_port": _first(a.get("destination_port"), a.get("dest_port"), ed.get("destinationPort"), default="N/A"),
+        "sysmon_event_id": _first(a.get("sysmon_event_id"), sys_.get("eventID"), default="N/A"),
     }
 
 def categorize(n: dict) -> str:
@@ -114,13 +118,13 @@ def categorize(n: dict) -> str:
         return "credential_access"
     if sid == "3" or "network connection" in desc:
         return "network"
-    if sid == "11" or "file dropped" in desc or "file create" in desc:
+    if sid in ("11", "4663") or "file dropped" in desc or "file create" in desc:
         return "file_drop"
-    if "reg.exe" in proc or "registry" in desc or "hklm" in cmd or "hkcu" in cmd or "hkey_" in cmd:
+    if sid in ("13", "12", "4657") or "reg.exe" in proc or "registry" in desc or "hklm" in cmd or "hkcu" in cmd or "hkey_" in cmd:
         return "registry_persistence"
     if "powershell" in proc and "powershell" in (n.get("parent_process") or "").lower():
         return "script_chaining"
-    if sid == "1" or "command prompt" in desc or "process create" in desc:
+    if sid in ("1", "4688") or "command prompt" in desc or "process create" in desc or "a process was created" in desc:
         return "process_execution"
     if "syscheck" in n.get("groups", []) or "integrity" in desc:
         return "file_integrity"
@@ -142,6 +146,125 @@ CATEGORY_LABELS = {
     "authentication": "Authentication",
     "other": "Other",
 }
+
+# ══════════════════════════════════════════════
+# LLM JSON REPAIR
+# Small quantized models occasionally emit invalid JSON. Common failures we handle:
+#   1. Unescaped backslashes in Windows paths (\Windows -> \\Windows)
+#   2. Trailing commas before } or ]
+#   3. Unescaped double-quotes INSIDE string values (the model uses " for inline
+#      quoting and forgets to escape it).
+#   4. Preamble/postamble text around the JSON object.
+# ══════════════════════════════════════════════
+# def _repair_unescaped_backslashes(text: str) -> str:
+#     r"""Double up backslashes that aren't followed by a valid JSON escape char."""
+#     valid_escapes = set('"\\/bfnrtu')
+#     out = []
+#     i = 0
+#     while i < len(text):
+#         ch = text[i]
+#         if ch == '\\' and i + 1 < len(text):
+#             if text[i + 1] not in valid_escapes:
+#                 out.append('\\\\')
+#                 i += 1
+#                 continue
+#         out.append(ch)
+#         i += 1
+#     return ''.join(out)
+
+# def _strip_trailing_comma(text: str) -> str:
+#     """Remove `,}` and `,]` patterns."""
+#     text = re.sub(r',(\s*})', r'\1', text)
+#     text = re.sub(r',(\s*\])', r'\1', text)
+#     return text
+
+# def _repair_unescaped_quotes_in_strings(text: str) -> str:
+#     """
+#     Fix the most common Mistral-Nemo quote bug: an unescaped `"` inside a JSON
+#     string value.
+
+#     Strategy: walk the text as a tiny parser. When inside a string value, an
+#     unescaped `"` is only legal if it is followed (modulo whitespace) by one of
+#     the JSON-structural characters: , } ] : (in some positions). If it is
+#     followed instead by a letter/space/punctuation, treat it as an in-string
+#     quote that should be escaped.
+#     """
+#     out = []
+#     in_string = False
+#     i = 0
+#     n = len(text)
+#     while i < n:
+#         ch = text[i]
+#         if not in_string:
+#             out.append(ch)
+#             if ch == '"':
+#                 in_string = True
+#             i += 1
+#             continue
+#         # We're inside a string.
+#         if ch == '\\' and i + 1 < n:
+#             # Pass escape sequence through unchanged.
+#             out.append(ch)
+#             out.append(text[i + 1])
+#             i += 2
+#             continue
+#         if ch == '"':
+#             # Decide: is this the closing quote, or an unescaped inner quote?
+#             # Look ahead, skipping whitespace.
+#             j = i + 1
+#             while j < n and text[j] in ' \t\r\n':
+#                 j += 1
+#             # Legal terminators after a closing string quote in JSON:
+#             if j >= n or text[j] in ',}]:':
+#                 # Real closing quote.
+#                 out.append(ch)
+#                 in_string = False
+#                 i += 1
+#                 continue
+#             else:
+#                 # Inner quote — escape it.
+#                 out.append('\\"')
+#                 i += 1
+#                 continue
+#         out.append(ch)
+#         i += 1
+#     return ''.join(out)
+
+# def _parse_llm_json(text: str) -> dict:
+#     """
+#     Try strict parse, then progressively repair common Mistral-Nemo output errors.
+#     Raises json.JSONDecodeError if all attempts fail.
+#     """
+#     attempts = [
+#         ("strict", lambda s: s),
+#         ("strip-trailing-comma", _strip_trailing_comma),
+#         ("escape-backslashes", _repair_unescaped_backslashes),
+#         ("escape-inner-quotes", _repair_unescaped_quotes_in_strings),
+#         ("all-repairs",
+#          lambda s: _strip_trailing_comma(
+#              _repair_unescaped_quotes_in_strings(
+#                  _repair_unescaped_backslashes(s)))),
+#     ]
+#     last_err = None
+#     for label, repair in attempts:
+#         candidate = repair(text)
+#         try:
+#             return json.loads(candidate)
+#         except json.JSONDecodeError as e:
+#             last_err = e
+#             if label != "strict":
+#                 print(f"     JSON repair attempt '{label}' failed at {e.pos}; trying next.")
+#             continue
+#     # Final fallback: extract the JSON object substring and try all repairs on it
+#     m = re.search(r'\{.*\}', text, re.DOTALL)
+#     if m:
+#         try:
+#             return json.loads(_strip_trailing_comma(
+#                 _repair_unescaped_quotes_in_strings(
+#                     _repair_unescaped_backslashes(m.group(0)))))
+#         except json.JSONDecodeError:
+#             pass
+#     raise last_err
 
 # ══════════════════════════════════════════════
 # MISTRAL NEMO ANALYSIS
@@ -318,7 +441,7 @@ OUTPUT FORMAT — respond with ONLY valid JSON in this schema:
   "status": "Incident" | "Healthy" | "Insufficient Data",
   "confidence": 0-100,
   "incident_title": "Brief 1-sentence summary",
-  "attack_summary": "Comprehensive explanation: entry point, progression, intent, business impact.",
+  "attack_summary": "Comprehensive explanation. For Incident verdicts: 3-5 sentences walking through entry point, progression, intent, and business impact. For Healthy verdicts: 4-5 sentences explaining (1) what process produced the events, (2) why the destination path or behaviour is normal on this host, (3) what was checked and ruled out (parent processes, command lines, persistence indicators, credential access), and (4) why any rule-level MITRE tag is a false positive in this context. For Insufficient Data: 2-3 sentences stating what evidence is missing.",
   "investigation_guide": [
     "Blast Radius: <scope>. Query to run: <exact SIEM/PowerShell/grep query>",
     "Hunt Query: <what to look for>. Query to run: <exact command>",
@@ -349,6 +472,11 @@ ANTI-HALLUCINATION RULES (STRICT):
 4. Every file in `indicators_of_compromise.files` MUST appear as a "File written:" entry or as a path inside a command line in the log.
 5. Do NOT include any IP, host, file, or command from the EXAMPLE response above — that example is fictional.
 6. If evidence is genuinely insufficient, return status "Insufficient Data" with confidence < 50.
+
+JSON FORMATTING RULES (CRITICAL — output must parse with json.loads):
+7. Inside any string value, use single quotes (apostrophes) for inline quoting. Example: write "executed 'net user' command" — NOT "executed \"net user\" command".
+8. Backslashes in Windows paths must be escaped: write "C:\\\\Windows\\\\System32" inside JSON strings, never "C:\\Windows\\System32".
+9. Do not include trailing commas before }} or ]].
 """
 
     try:
@@ -361,8 +489,8 @@ ANTI-HALLUCINATION RULES (STRICT):
             options={
                 "temperature": 0.0,
                 "top_p": 0.1,
-                "num_ctx": 8192,        # compact prompt fits well under this
-                "num_predict": 1500,    # cap output tokens — JSON response shouldn't exceed this
+                "num_ctx": 8192,
+                "num_predict": 1500,
                 "repeat_penalty": 1.05,
             }
         )
@@ -374,7 +502,7 @@ ANTI-HALLUCINATION RULES (STRICT):
             ai_response = re.sub(r'^```(?:json)?\n?', '', ai_response)
             ai_response = re.sub(r'\n?```$', '', ai_response)
 
-        analysis = json.loads(ai_response)
+        analysis = _parse_llm_json(ai_response)
 
         # Post-hoc IOC sanitization vs hallucination
         iocs = analysis.get("indicators_of_compromise") or {}
