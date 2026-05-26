@@ -11,9 +11,10 @@ from datetime import datetime
 # ══════════════════════════════════════════════
 WS_HOST = "0.0.0.0"
 WS_PORT = 8765
-MODEL = "mistral-nemo:12b-instruct-2407-q4_K_M"
-DATASET_FILE = "pretty/raw_baseline_idle.json"
+MODEL = "llama3:8b-instruct-q4_K_M"
+DATASET_FILE = "dataset/benign.json"
 BLOCKED_IPS_FILE = "blocked_ips.txt"
+CONTEXT_DOCUMENT = "business_context.txt"
 
 # Global State
 connected_clients = set()
@@ -156,115 +157,115 @@ CATEGORY_LABELS = {
 #      quoting and forgets to escape it).
 #   4. Preamble/postamble text around the JSON object.
 # ══════════════════════════════════════════════
-# def _repair_unescaped_backslashes(text: str) -> str:
-#     r"""Double up backslashes that aren't followed by a valid JSON escape char."""
-#     valid_escapes = set('"\\/bfnrtu')
-#     out = []
-#     i = 0
-#     while i < len(text):
-#         ch = text[i]
-#         if ch == '\\' and i + 1 < len(text):
-#             if text[i + 1] not in valid_escapes:
-#                 out.append('\\\\')
-#                 i += 1
-#                 continue
-#         out.append(ch)
-#         i += 1
-#     return ''.join(out)
+def _repair_unescaped_backslashes(text: str) -> str:
+    r"""Double up backslashes that aren't followed by a valid JSON escape char."""
+    valid_escapes = set('"\\/bfnrtu')
+    out = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == '\\' and i + 1 < len(text):
+            if text[i + 1] not in valid_escapes:
+                out.append('\\\\')
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
 
-# def _strip_trailing_comma(text: str) -> str:
-#     """Remove `,}` and `,]` patterns."""
-#     text = re.sub(r',(\s*})', r'\1', text)
-#     text = re.sub(r',(\s*\])', r'\1', text)
-#     return text
+def _strip_trailing_comma(text: str) -> str:
+    """Remove `,}` and `,]` patterns."""
+    text = re.sub(r',(\s*})', r'\1', text)
+    text = re.sub(r',(\s*\])', r'\1', text)
+    return text
 
-# def _repair_unescaped_quotes_in_strings(text: str) -> str:
-#     """
-#     Fix the most common Mistral-Nemo quote bug: an unescaped `"` inside a JSON
-#     string value.
+def _repair_unescaped_quotes_in_strings(text: str) -> str:
+    """
+    Fix the most common Mistral-Nemo quote bug: an unescaped `"` inside a JSON
+    string value.
 
-#     Strategy: walk the text as a tiny parser. When inside a string value, an
-#     unescaped `"` is only legal if it is followed (modulo whitespace) by one of
-#     the JSON-structural characters: , } ] : (in some positions). If it is
-#     followed instead by a letter/space/punctuation, treat it as an in-string
-#     quote that should be escaped.
-#     """
-#     out = []
-#     in_string = False
-#     i = 0
-#     n = len(text)
-#     while i < n:
-#         ch = text[i]
-#         if not in_string:
-#             out.append(ch)
-#             if ch == '"':
-#                 in_string = True
-#             i += 1
-#             continue
-#         # We're inside a string.
-#         if ch == '\\' and i + 1 < n:
-#             # Pass escape sequence through unchanged.
-#             out.append(ch)
-#             out.append(text[i + 1])
-#             i += 2
-#             continue
-#         if ch == '"':
-#             # Decide: is this the closing quote, or an unescaped inner quote?
-#             # Look ahead, skipping whitespace.
-#             j = i + 1
-#             while j < n and text[j] in ' \t\r\n':
-#                 j += 1
-#             # Legal terminators after a closing string quote in JSON:
-#             if j >= n or text[j] in ',}]:':
-#                 # Real closing quote.
-#                 out.append(ch)
-#                 in_string = False
-#                 i += 1
-#                 continue
-#             else:
-#                 # Inner quote — escape it.
-#                 out.append('\\"')
-#                 i += 1
-#                 continue
-#         out.append(ch)
-#         i += 1
-#     return ''.join(out)
+    Strategy: walk the text as a tiny parser. When inside a string value, an
+    unescaped `"` is only legal if it is followed (modulo whitespace) by one of
+    the JSON-structural characters: , } ] : (in some positions). If it is
+    followed instead by a letter/space/punctuation, treat it as an in-string
+    quote that should be escaped.
+    """
+    out = []
+    in_string = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if not in_string:
+            out.append(ch)
+            if ch == '"':
+                in_string = True
+            i += 1
+            continue
+        # We're inside a string.
+        if ch == '\\' and i + 1 < n:
+            # Pass escape sequence through unchanged.
+            out.append(ch)
+            out.append(text[i + 1])
+            i += 2
+            continue
+        if ch == '"':
+            # Decide: is this the closing quote, or an unescaped inner quote?
+            # Look ahead, skipping whitespace.
+            j = i + 1
+            while j < n and text[j] in ' \t\r\n':
+                j += 1
+            # Legal terminators after a closing string quote in JSON:
+            if j >= n or text[j] in ',}]:':
+                # Real closing quote.
+                out.append(ch)
+                in_string = False
+                i += 1
+                continue
+            else:
+                # Inner quote — escape it.
+                out.append('\\"')
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return ''.join(out)
 
-# def _parse_llm_json(text: str) -> dict:
-#     """
-#     Try strict parse, then progressively repair common Mistral-Nemo output errors.
-#     Raises json.JSONDecodeError if all attempts fail.
-#     """
-#     attempts = [
-#         ("strict", lambda s: s),
-#         ("strip-trailing-comma", _strip_trailing_comma),
-#         ("escape-backslashes", _repair_unescaped_backslashes),
-#         ("escape-inner-quotes", _repair_unescaped_quotes_in_strings),
-#         ("all-repairs",
-#          lambda s: _strip_trailing_comma(
-#              _repair_unescaped_quotes_in_strings(
-#                  _repair_unescaped_backslashes(s)))),
-#     ]
-#     last_err = None
-#     for label, repair in attempts:
-#         candidate = repair(text)
-#         try:
-#             return json.loads(candidate)
-#         except json.JSONDecodeError as e:
-#             last_err = e
-#             if label != "strict":
-#                 print(f"     JSON repair attempt '{label}' failed at {e.pos}; trying next.")
-#             continue
-#     # Final fallback: extract the JSON object substring and try all repairs on it
-#     m = re.search(r'\{.*\}', text, re.DOTALL)
-#     if m:
-#         try:
-#             return json.loads(_strip_trailing_comma(
-#                 _repair_unescaped_quotes_in_strings(
-#                     _repair_unescaped_backslashes(m.group(0)))))
-#         except json.JSONDecodeError:
-#             pass
-#     raise last_err
+def _parse_llm_json(text: str) -> dict:
+    """
+    Try strict parse, then progressively repair common Mistral-Nemo output errors.
+    Raises json.JSONDecodeError if all attempts fail.
+    """
+    attempts = [
+        ("strict", lambda s: s),
+        ("strip-trailing-comma", _strip_trailing_comma),
+        ("escape-backslashes", _repair_unescaped_backslashes),
+        ("escape-inner-quotes", _repair_unescaped_quotes_in_strings),
+        ("all-repairs",
+         lambda s: _strip_trailing_comma(
+             _repair_unescaped_quotes_in_strings(
+                 _repair_unescaped_backslashes(s)))),
+    ]
+    last_err = None
+    for label, repair in attempts:
+        candidate = repair(text)
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError as e:
+            last_err = e
+            if label != "strict":
+                print(f"     JSON repair attempt '{label}' failed at {e.pos}; trying next.")
+            continue
+    # Final fallback: extract the JSON object substring and try all repairs on it
+    m = re.search(r'\{.*\}', text, re.DOTALL)
+    if m:
+        try:
+            return json.loads(_strip_trailing_comma(
+                _repair_unescaped_quotes_in_strings(
+                    _repair_unescaped_backslashes(m.group(0)))))
+        except json.JSONDecodeError:
+            pass
+    raise last_err
 
 # ══════════════════════════════════════════════
 # MISTRAL NEMO ANALYSIS
@@ -285,7 +286,7 @@ async def analyze_alerts(alerts):
     print(f"\n🔬 ANALYZING {batch_id} ({len(alerts)} alerts)")
 
     try:
-        with open("business_context_2.txt", "r") as f:
+        with open(CONTEXT_DOCUMENT, "r") as f:
             business_context = f.read()
     except FileNotFoundError:
         business_context = "No business context file was found."
@@ -358,7 +359,7 @@ async def analyze_alerts(alerts):
     ]
     inventory = "\n".join(inventory_lines)
 
-    prompt = f"""You are an elite Tier-3 SOC Analyst and Lead Incident Responder. Process the raw security telemetry below and produce a comprehensive, business-aware forensic report.
+    prompt = f"""You are an experienced SOC analyst producing a structured triage report on the security telemetry below. Reason only from the evidence provided.
 
 ================================================
 BUSINESS CONTEXT
@@ -380,31 +381,23 @@ DETAILED EVENT LOG (chronological, with process tree):
 {alert_text}
 
 ================================================
-ANALYSIS FRAMEWORK:
+ANALYSIS FRAMEWORK
 ================================================
-1. FACTS: Use only values from TELEMETRY INVENTORY. Reconstruct chronologically. Walk parent→child process chains.
-2. PATTERN: Identify kill-chain stage (Execution / Persistence / Privilege Escalation / Defense Evasion / Credential Access). Correlate parent processes.
-3. MITRE: Map each observed behavior to the most precise sub-technique. Justify with a specific event from the log.
-4. BLOCKING: Block only external IPs (not 192.168.x.x) with clear malicious activity. Skip if confidence <80%.
+Work through the evidence in this order before producing the JSON output:
 
-KEY ATTACK INDICATORS TO RECOGNIZE:
-- LSASS-targeting tools: mimikatz, procdump, pypykatz, nanodump, xordump, comsvcs.dll, createdump → T1003.001
-- Persistence keys: Run, RunOnce, RunOnceEx, Winlogon\\Shell, Winlogon\\Userinit, Startup folder, BootVerificationProgram → T1547.001
-- Obfuscated PowerShell (-exec bypass, -enc, base64) → T1059.001 + T1027
-- Registry value containing base64 → T1112 + T1027
-- Ingress: powershell + Invoke-WebRequest, certutil, bitsadmin, curl downloading from external IP → T1105
-- Native image cache files in `assembly\\NativeImages_*\\Temp\\` are BENIGN .NET ngen.exe activity, NOT malware.
+1. FACTS. Use only values that appear in the TELEMETRY INVENTORY and the DETAILED EVENT LOG. Reconstruct the activity chronologically. Walk parent → child process chains.
 
-INTERNAL-ORIGIN TRIAGE:
-When malicious activity comes from an authenticated user on an internal host (no external IP involved), the threat is still real — but the response differs from a perimeter attack. Distinguish between:
-- Compromised credentials: attacker is using the user's identity. Response: disable account, revoke tokens, force re-auth.
-- Malicious insider: legitimate user acting maliciously. Response: HR/legal escalation alongside containment.
-- Authorized red-team / pentest: planned simulation. Response: confirm with security team before invasive containment.
-For internal threats, the `blocking_rationale` should explicitly state "no external IPs warrant perimeter block" and the `remediation_playbook` should focus on host isolation, account disable, and credential rotation rather than firewall rules.
+2. PATTERN. Identify which kill-chain stage best describes the observed activity (Reconnaissance, Execution, Persistence, Privilege Escalation, Defense Evasion, Credential Access, Discovery, Lateral Movement, Collection, Command and Control, Exfiltration, Impact). Consider the business context: which patterns it labels as hostile, benign, or ambiguous on this host.
+
+3. MITRE. For each malicious behaviour you identify, map it to the most precise MITRE ATT&CK sub-technique you can justify from the log. Cite the specific event (command line, file write, or process chain) that supports each mapping. If you are not confident about the sub-technique, fall back to the parent technique rather than guessing the sub-number.
+
+4. RESPONSE. Decide priority based on the four-tier scheme defined in the business context. Decide whether perimeter blocking is appropriate — only external IPs (not 10.x.x.x, 172.16-31.x.x, 192.168.x.x) that are clearly involved in malicious activity warrant a block, and only when confidence is at least 80 percent.
 
 ================================================
-EXAMPLE OF A WELL-FORMED RESPONSE (DIFFERENT SCENARIO — do NOT copy any of these values; they are illustrative only):
+EXAMPLE OF A WELL-FORMED RESPONSE (DIFFERENT SCENARIO — do NOT copy any of these values; they are illustrative only)
 ================================================
+The example below is from a Linux SSH brute-force scenario. Your input is from a Windows host, so the techniques, IOCs, and remediation in your output will be entirely different. The example shows only the expected structure, tone, and level of specificity.
+
 {{
   "status": "Incident",
   "confidence": 90,
@@ -435,28 +428,29 @@ EXAMPLE OF A WELL-FORMED RESPONSE (DIFFERENT SCENARIO — do NOT copy any of the
 }}
 
 ================================================
-OUTPUT FORMAT — respond with ONLY valid JSON in this schema:
+OUTPUT SCHEMA — respond with ONLY valid JSON matching this shape:
 ================================================
 {{
   "status": "Incident" | "Healthy" | "Insufficient Data",
   "confidence": 0-100,
-  "incident_title": "Brief 1-sentence summary",
-  "attack_summary": "Comprehensive explanation. For Incident verdicts: 3-5 sentences walking through entry point, progression, intent, and business impact. For Healthy verdicts: 4-5 sentences explaining (1) what process produced the events, (2) why the destination path or behaviour is normal on this host, (3) what was checked and ruled out (parent processes, command lines, persistence indicators, credential access), and (4) why any rule-level MITRE tag is a false positive in this context. For Insufficient Data: 2-3 sentences stating what evidence is missing.",
+  "incident_title": "One-sentence summary of what happened.",
+  "attack_summary": "For Incident: 3-5 sentences walking through entry point, progression, intent, and business impact. For Healthy: 4-5 sentences explaining what process produced the events, why the behaviour is normal on this host according to the business context, what was checked and ruled out (parent processes, command lines, persistence indicators, credential access), and why any rule-level severity is a false positive in this context. For Insufficient Data: 2-3 sentences stating what evidence is missing.",
   "investigation_guide": [
-    "Blast Radius: <scope>. Query to run: <exact SIEM/PowerShell/grep query>",
-    "Hunt Query: <what to look for>. Query to run: <exact command>",
-    "Next Steps: <predicted attacker next move>."
+    "Blast Radius: <what to check next>. Query: <concrete SIEM, PowerShell, or shell query>",
+    "Hunt Query: <what to look for>. Query: <concrete command>",
+    "Next Steps: <what the attacker is likely to do next>"
+    // investigation_guide MUST contain all three entries (Blast Radius, Hunt Query, Next Steps) for any Incident verdict. Do not omit any.
   ],
   "mitre_techniques": [
-    {{"id": "T####.###", "name": "Technique Name", "justification": "Tied to a specific observed event"}}
+    {{"id": "T####.###", "name": "Technique name", "justification": "Specific event from the log that supports this mapping"}}
   ],
-  "affected_assets": ["host names from TELEMETRY INVENTORY only"],
+  "affected_assets": ["host names that appear in the TELEMETRY INVENTORY"],
   "indicators_of_compromise": {{
-    "ips": ["external malicious IPs ONLY — must appear in TELEMETRY INVENTORY"],
-    "commands": ["actual command lines from the event log"],
-    "files": ["actual file paths from the event log"]
+    "ips": ["external IPs that appear in the TELEMETRY INVENTORY"],
+    "commands": ["command lines that appear in the DETAILED EVENT LOG"],
+    "files": ["file paths that appear in the DETAILED EVENT LOG"]
   }},
-  "blocking_rationale": "Justify the block / no-block decision",
+  "blocking_rationale": "One sentence justifying the block or no-block decision.",
   "remediation_playbook": [
     "Immediate Action: <action>. Command: <exact command>",
     "Long-Term Fix: <control>. Command: <exact command>"
@@ -465,18 +459,21 @@ OUTPUT FORMAT — respond with ONLY valid JSON in this schema:
   "false_positive_likelihood": "Low" | "Medium" | "High"
 }}
 
-ANTI-HALLUCINATION RULES (STRICT):
-1. Every IP in `indicators_of_compromise.ips` MUST appear verbatim in the TELEMETRY INVENTORY's "External destination IPs seen" list. If that list is empty, `ips` MUST be [].
-2. Every host in `affected_assets` MUST appear in the TELEMETRY INVENTORY's "Hosts seen" list.
-3. Every command in `indicators_of_compromise.commands` MUST be a substring of a `cmd:` line in the DETAILED EVENT LOG.
-4. Every file in `indicators_of_compromise.files` MUST appear as a "File written:" entry or as a path inside a command line in the log.
-5. Do NOT include any IP, host, file, or command from the EXAMPLE response above — that example is fictional.
-6. If evidence is genuinely insufficient, return status "Insufficient Data" with confidence < 50.
-
-JSON FORMATTING RULES (CRITICAL — output must parse with json.loads):
-7. Inside any string value, use single quotes (apostrophes) for inline quoting. Example: write "executed 'net user' command" — NOT "executed \"net user\" command".
-8. Backslashes in Windows paths must be escaped: write "C:\\\\Windows\\\\System32" inside JSON strings, never "C:\\Windows\\System32".
-9. Do not include trailing commas before }} or ]].
+================================================
+GROUNDING RULES (the output is rejected if these are violated)
+================================================
+1. Every IP in indicators_of_compromise.ips must appear verbatim in the TELEMETRY INVENTORY's "External destination IPs seen" list. If that list is empty, ips must be [].
+2. Every host in affected_assets must appear in the TELEMETRY INVENTORY's "Hosts seen" list.
+3. Every command in indicators_of_compromise.commands must be a substring of a cmd: line in the DETAILED EVENT LOG.
+4. Every file in indicators_of_compromise.files must appear as a file_write: entry or as a path inside a command line in the log.
+5. If the evidence is genuinely insufficient to reach a verdict, return status "Insufficient Data" with confidence below 50, rather than guessing.
+6. For any Incident verdict, the investigation_guide array MUST contain three entries: one starting with "Blast Radius:", one with "Hunt Query:", one with "Next Steps:". Outputs missing any of these are rejected.
+================================================
+JSON FORMATTING RULES (the output must parse with json.loads)
+================================================
+6. Inside any string value, use single quotes for inline quoting. Write "executed 'net user' command", not "executed \\"net user\\" command".
+7. Escape backslashes in Windows paths. Write "C:\\\\Windows\\\\System32", not "C:\\Windows\\System32".
+8. No trailing commas before }} or ]].
 """
 
     try:
@@ -487,11 +484,9 @@ JSON FORMATTING RULES (CRITICAL — output must parse with json.loads):
             messages=[{'role': 'user', 'content': prompt}],
             format='json',
             options={
-                "temperature": 0.0,
+                "temperature": 0.1,
                 "top_p": 0.1,
                 "num_ctx": 8192,
-                "num_predict": 1500,
-                "repeat_penalty": 1.05,
             }
         )
 
