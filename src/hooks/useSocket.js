@@ -6,6 +6,7 @@ const MAX_RETRY_DELAY = 15_000;
 const initial = {
   status: "idle", // idle | connecting | open | reconnecting
   alerts: [],     // newest first
+  reports: [],    // batch incident reports, newest first
   server: null,   // { model, block_level, min_level } from the bridge's hello
   attempt: 0,
   error: "",
@@ -48,8 +49,10 @@ function reducer(state, action) {
             : a
         ),
       };
+    case "batch_analysis":
+      return { ...state, reports: [action.report, ...state.reports].slice(0, 10) };
     case "clear":
-      return { ...state, alerts: [] };
+      return { ...state, alerts: [], reports: [] };
     default:
       return state;
   }
@@ -100,6 +103,7 @@ export function useSocket() {
       else if (msg.type === "history") dispatch({ type: "history", alerts: msg.alerts ?? [] });
       else if (msg.type === "alert") dispatch({ type: "alert", alert: msg.alert });
       else if (msg.type === "analysis") dispatch({ type: "analysis", ...msg });
+      else if (msg.type === "batch_analysis") dispatch({ type: "batch_analysis", report: msg });
     };
 
     ws.onerror = () => {

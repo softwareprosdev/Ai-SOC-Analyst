@@ -4,6 +4,7 @@ Examples:
     python3 send_alerts.py                     # all alerts, 3s apart
     python3 send_alerts.py --delay 1 --shuffle # faster, random order
     python3 send_alerts.py --count 5 --loop    # first 5, repeating forever
+    python3 send_alerts.py --file dataset/mimikatz.json --delay 2   # replay an attack dataset
 """
 
 import argparse
@@ -25,7 +26,13 @@ parser.add_argument("--file",  default=str(Path(__file__).parent / "alerts.json"
 args = parser.parse_args()
 
 with open(args.file) as f:
-    alerts = json.load(f)
+    raw = json.load(f)
+
+# Plain list of alerts, or an OpenSearch export ({"hits": {"hits": [{"_source": …}]}})
+if isinstance(raw, dict) and "hits" in raw:
+    alerts = [hit.get("_source", {}) for hit in raw.get("hits", {}).get("hits", [])]
+else:
+    alerts = raw
 
 if args.shuffle:
     random.shuffle(alerts)

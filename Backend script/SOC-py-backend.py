@@ -14,6 +14,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections import deque
@@ -34,6 +35,7 @@ BLOCK_LEVEL   = int(os.getenv("SOC_BLOCK_LEVEL", "6"))     # simulate-block sour
 HISTORY_SIZE  = int(os.getenv("SOC_HISTORY_SIZE", "200"))  # alerts replayed to newly connected UIs
 LLM_WORKERS   = int(os.getenv("SOC_LLM_WORKERS", "1"))     # concurrent Ollama requests
 BLOCKED_FILE  = Path(__file__).parent / "blocked_ips.txt"  # simulated blocklist file
+CONTEXT_FILE  = Path(__file__).parent / os.getenv("SOC_CONTEXT_FILE", "business_context.txt")
 # ─────────────────────────────────────────────────────────────
 
 logging.basicConfig(
@@ -92,25 +94,57 @@ def block_ip(record: dict) -> bool:
 
 
 # ── Alert parsing ─────────────────────────────────────────────
+def _first(*vals, default=None):
+    """Return the first non-empty value."""
+    for v in vals:
+        if v not in (None, "", [], {}, "N/A"):
+            return v
+    return default
+
+
+def extract_details(alert: dict) -> dict:
+    """Pull the forensically interesting fields out of an alert, handling both
+    plain Wazuh data and Windows audit shapes (data.win.eventdata)."""
+    data = alert.get("data", {}) or {}
+    win  = data.get("win", {}) if isinstance(data.get("win"), dict) else {}
+    ed   = win.get("eventdata", {}) if isinstance(win.get("eventdata"), dict) else {}
+    details = {
+        "user":           _first(data.get("user"), data.get("dstuser"), ed.get("subjectUserName")),
+        "process":        _first(data.get("process"), ed.get("newProcessName"), ed.get("image")),
+        "command_line":   _first(data.get("command"), ed.get("commandLine")),
+        "parent_process": _first(ed.get("parentProcessName"), ed.get("parentImage")),
+        "target_file":    _first(data.get("file"), ed.get("targetFilename"), ed.get("objectName")),
+        "dest_ip":        _first(data.get("dstip"), ed.get("destinationIp")),
+        "dest_port":      _first(data.get("dstport"), ed.get("destinationPort")),
+        "url":            data.get("url"),
+    }
+    return {k: v for k, v in details.items() if v}
+
+
 def build_record(alert: dict) -> dict:
     """Normalize a raw Wazuh alert into the record broadcast to the UI."""
     rule  = alert.get("rule", {}) or {}
     agent = alert.get("agent", {}) or {}
     data  = alert.get("data", {}) or {}
+    win   = data.get("win", {}) if isinstance(data.get("win"), dict) else {}
+    ed    = win.get("eventdata", {}) if isinstance(win.get("eventdata"), dict) else {}
+    mitre = rule.get("mitre", {}) if isinstance(rule.get("mitre"), dict) else {}
     level = int(rule.get("level", 0) or 0)
     return {
         "id":              uuid.uuid4().hex,
         "received_at":     datetime.now(timezone.utc).isoformat(),
-        "event_time":      alert.get("timestamp"),
+        "event_time":      _first(alert.get("timestamp"), alert.get("@timestamp")),
         "rule_id":         rule.get("id"),
         "rule_desc":       rule.get("description", "Unknown Alert"),
         "groups":          rule.get("groups", []),
+        "rule_mitre_ids":  mitre.get("id", []) if isinstance(mitre.get("id"), list) else [],
         "level":           level,
         "severity":        severity_of(level),
-        "src_ip":          data.get("srcip") or agent.get("ip") or "Unknown",
+        "src_ip":          _first(data.get("srcip"), ed.get("sourceIp"), agent.get("ip"), default="Unknown"),
         "agent_name":      agent.get("name", "Unknown"),
         "agent_ip":        agent.get("ip", "Unknown"),
         "location":        alert.get("location"),
+        "details":         extract_details(alert),
         "data":            data,
         "blocked":         False,
         "analysis_status": "analyzing",
@@ -165,6 +199,19 @@ ANALYSIS_SCHEMA = {
 }
 
 
+def load_business_context() -> str:
+    """The business context document teaches the model what is normal vs
+    hostile on the monitored hosts — the difference between an analyst who
+    knows the environment and one who alerts on everything."""
+    try:
+        return CONTEXT_FILE.read_text().strip()
+    except OSError:
+        return ""
+
+
+BUSINESS_CONTEXT = ""  # loaded once at startup
+
+
 def build_prompt(record: dict) -> str:
     severity = record["severity"]
     block_note = (
@@ -172,18 +219,33 @@ def build_prompt(record: dict) -> str:
         if record["blocked"]
         else f"No automatic block was applied (threshold is level {BLOCK_LEVEL}+, external IPs only)."
     )
+    context_block = (
+        f"═══ BUSINESS CONTEXT (what is normal vs hostile in this environment) ═══\n"
+        f"{BUSINESS_CONTEXT}\n\n"
+        if BUSINESS_CONTEXT else ""
+    )
+    details = record["details"] or {}
+    detail_lines = "\n".join(f"- {k}: {str(v)[:220]}" for k, v in details.items())
+    mitre_hint = (
+        f"Wazuh rule MITRE hint: {', '.join(record['rule_mitre_ids'])}\n"
+        if record["rule_mitre_ids"] else ""
+    )
     return (
         "You are a tier-2 SOC analyst with 5 years of experience. "
-        "Analyze this Wazuh security event with precision and professionalism.\n\n"
+        "Analyze this Wazuh security event with precision and professionalism. "
+        "Reason only from the evidence provided.\n\n"
+        f"{context_block}"
         "═══ ALERT ═══\n"
         f"Severity: level {record['level']}/15 — {severity.upper()}. {SEVERITY_CONTEXT[severity]}\n"
         f"Rule {record['rule_id']}: {record['rule_desc']}\n"
         f"Rule groups: {', '.join(record['groups']) or 'none'}\n"
+        f"{mitre_hint}"
         f"Source IP: {record['src_ip']}\n"
         f"Affected system: {record['agent_name']} ({record['agent_ip']})\n"
         f"Log source: {record['location'] or 'unknown'}\n"
-        f"Event data: {json.dumps(record['data'])[:600]}\n"
-        f"Response status: {block_note}\n\n"
+        + (f"Extracted evidence:\n{detail_lines}\n" if detail_lines
+           else f"Event data: {json.dumps(record['data'])[:600]}\n")
+        + f"Response status: {block_note}\n\n"
         "═══ RESPOND WITH JSON ═══\n"
         "- verdict: 'escalate' (critical, active compromise), 'investigate' (serious, needs an analyst), "
         "'monitor' (watch for escalation), or 'routine' (expected activity)\n"
@@ -198,8 +260,57 @@ def build_prompt(record: dict) -> str:
         "- mitre_techniques: MITRE ATT&CK techniques that plausibly map to this event, as "
         "'T1110 — Brute Force' style strings. Empty array if none apply. Do not guess exotic IDs.\n\n"
         "Be direct and actionable. Avoid hedge words like 'might' or 'possibly' for high-severity alerts. "
-        "No meta-commentary — just the analysis."
+        + ("If the business context marks this activity as normal for this host/user, say so and lower "
+           "the verdict accordingly (raise false_positive_likelihood); if it marks it hostile, escalate. "
+           if BUSINESS_CONTEXT else "")
+        + "No meta-commentary — just the analysis."
     )
+
+
+# ── LLM JSON repair (small quantized models emit imperfect JSON) ──
+def _repair_unescaped_backslashes(text: str) -> str:
+    r"""Double up backslashes that aren't valid JSON escapes (\Windows → \\Windows)."""
+    valid_escapes = set('"\\/bfnrtu')
+    out, i = [], 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text) and text[i + 1] not in valid_escapes:
+            out.append("\\\\")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_trailing_comma(text: str) -> str:
+    text = re.sub(r",(\s*})", r"\1", text)
+    text = re.sub(r",(\s*\])", r"\1", text)
+    return text
+
+
+def parse_llm_json(text: str) -> dict:
+    """Strict parse, then progressively repair the common failure modes,
+    then fall back to extracting the outermost JSON object."""
+    attempts = (
+        lambda s: s,
+        _strip_trailing_comma,
+        _repair_unescaped_backslashes,
+        lambda s: _strip_trailing_comma(_repair_unescaped_backslashes(s)),
+    )
+    last_err = None
+    for repair in attempts:
+        try:
+            return json.loads(repair(text))
+        except json.JSONDecodeError as e:
+            last_err = e
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if m:
+        try:
+            return json.loads(_strip_trailing_comma(_repair_unescaped_backslashes(m.group(0))))
+        except json.JSONDecodeError:
+            pass
+    raise last_err
 
 
 def analyze(record: dict) -> dict:
@@ -212,9 +323,9 @@ def analyze(record: dict) -> dict:
     )
     raw = response["message"]["content"]
     try:
-        analysis = json.loads(raw)
+        analysis = parse_llm_json(raw)
     except json.JSONDecodeError:
-        # Model ignored JSON mode — degrade gracefully to a plain-text summary.
+        # Unrepairable output — degrade gracefully to a plain-text summary.
         analysis = {
             "verdict": "investigate",
             "summary": raw.strip(),
@@ -331,9 +442,14 @@ async def handle_alert(alert: dict):
 
 # ── Main ──────────────────────────────────────────────────────
 async def main():
-    global MODEL
+    global MODEL, BUSINESS_CONTEXT
     loop = asyncio.get_running_loop()
     MODEL = resolve_model(MODEL)
+    BUSINESS_CONTEXT = load_business_context()
+    if BUSINESS_CONTEXT:
+        log.info("📖 Business context loaded from %s (%d chars)", CONTEXT_FILE.name, len(BUSINESS_CONTEXT))
+    else:
+        log.info("📖 No business context file (%s) — triaging without environment knowledge", CONTEXT_FILE.name)
 
     transport, _ = await loop.create_datagram_endpoint(
         WazuhUDPProtocol, local_addr=(UDP_HOST, UDP_PORT)

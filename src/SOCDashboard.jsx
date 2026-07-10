@@ -6,6 +6,7 @@ import StatusBar from "./components/StatusBar";
 import ConnectionPanel from "./components/ConnectionPanel";
 import ReadoutStrip from "./components/ReadoutStrip";
 import AlertRow from "./components/AlertRow";
+import IncidentReport from "./components/IncidentReport";
 import SideRail from "./components/SideRail";
 
 const DEFAULT_HOST = "localhost";
@@ -43,7 +44,7 @@ function EmptyState({ status }) {
 }
 
 export default function SOCDashboard() {
-  const { status, alerts, server, attempt, error, connect, disconnect, clearAlerts } = useSocket();
+  const { status, alerts, reports, server, attempt, error, connect, disconnect, clearAlerts } = useSocket();
   const [host, setHost] = useState(DEFAULT_HOST);
   const [port, setPort] = useState(DEFAULT_PORT);
   const [filter, setFilter] = useState("all");
@@ -137,7 +138,10 @@ export default function SOCDashboard() {
         {/* Feed + side rail */}
         <div className="flex gap-4 items-start">
           <main className="flex-1 min-w-0 space-y-2.5">
-            {filtered.length === 0 && alerts.length === 0 && <EmptyState status={status} />}
+            {reports.map((report, i) => (
+              <IncidentReport key={report.batch_id ?? i} report={report} defaultOpen={i === 0} />
+            ))}
+            {filtered.length === 0 && alerts.length === 0 && reports.length === 0 && <EmptyState status={status} />}
             {filtered.length === 0 && alerts.length > 0 && (
               <div className="bg-panel rounded-xl border border-line p-10 text-center">
                 <p className="text-slate-500">No alerts match the current filter.</p>

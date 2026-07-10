@@ -21,8 +21,9 @@ function Section({ label, children }) {
 }
 
 export default function AnalysisPanel({ alert }) {
-  const { analysis_status: status, analysis, analysis_ms, analysis_error, model, data } = alert;
+  const { analysis_status: status, analysis, analysis_ms, analysis_error, model, data, details } = alert;
   const verdict = analysis ? VERDICTS[analysis.verdict] ?? VERDICTS.investigate : null;
+  const evidence = Object.entries(details ?? {});
 
   return (
     <div className="border-t border-line/70 px-4 py-4 pl-5 relative">
@@ -104,6 +105,20 @@ export default function AnalysisPanel({ alert }) {
               </div>
             </Section>
           )}
+        </div>
+      )}
+
+      {evidence.length > 0 && (
+        <div className="mt-4">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-slate-500 mb-1.5">Evidence</p>
+          <dl className="space-y-1">
+            {evidence.map(([key, value]) => (
+              <div key={key} className="flex gap-2 items-baseline min-w-0">
+                <dt className="font-mono text-[10px] text-slate-600 w-24 shrink-0">{key}</dt>
+                <dd className="font-mono text-xs text-slate-300 break-all">{String(value)}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       )}
 

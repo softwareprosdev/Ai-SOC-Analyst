@@ -31,9 +31,10 @@ Backend (Python, requires `ollama` and `websockets` packages, plus Ollama runnin
 
 ```bash
 cd "Backend script"
-python3 SOC-py-backend.py               # bridge: UDP + LLM workers + WebSocket
-python3 send_alerts.py                  # simulator: replays alerts.json over UDP
-python3 send_alerts.py --delay 1 --shuffle --count 5 --loop   # demo options
+python3 SOC-py-backend.py                            # real-time bridge: UDP + LLM workers + WebSocket
+python3 SOC-batch-analyst.py dataset/mimikatz.json   # batch mode: one-shot incident report over a dataset
+python3 send_alerts.py                               # simulator: replays alerts.json over UDP
+python3 send_alerts.py --file dataset/lsass.json --delay 2   # replay a labeled attack capture
 ```
 
 Bridge config is via `SOC_*` env vars (see the config block at the top of SOC-py-backend.py). There are no tests.
@@ -45,4 +46,7 @@ Bridge config is via `SOC_*` env vars (see the config block at the top of SOC-py
 - **Blocking is simulated**: level >= `BLOCK_LEVEL` (6) appends to `blocked_ips.txt`, deduplicated per session, and never blocks the agent's own IP (self-source alerts like rootkits get `blocked: false`).
 - **Frontend structure**: `src/SOCDashboard.jsx` composes `components/` (StatusBar, ConnectionPanel, ReadoutStrip, AlertRow + AnalysisPanel, SideRail). `src/hooks/useSocket.js` owns the WebSocket with auto-reconnect (exponential backoff, capped 15s, only while the user wants a connection) and a reducer that merges history/alert/analysis messages by id. `src/lib/severity.js` holds severity/verdict vocabularies as full literal Tailwind class strings (required for Tailwind's scanner).
 - **Design system** (tailwind.config.js): `void/panel/raise/line` base colors, `signal` (teal) = the system acting (live, auto-block), `ai` (violet) = the LLM speaking, `sev.*` = severity data only. Fonts: Rajdhani (display), IBM Plex Sans (body), JetBrains Mono (data) — loaded in index.html, applied via Tailwind font utilities.
+- **`Backend script/SOC-batch-analyst.py`** is the second analysis mode (the MSc evaluation harness): loads a whole dataset, normalizes Sysmon/Windows-audit shapes, categorizes events by kill-chain stage, and produces one grounded incident report per run (broadcast as a `batch_analysis` message, rendered by `src/components/IncidentReport.jsx`). Its distinctive techniques: telemetry-inventory grounding rules + post-hoc IOC sanitization against hallucination, and a progressive LLM JSON repair parser (also ported into the bridge as `parse_llm_json`). It binds the same WS port as the bridge — run one at a time.
+- **`Backend script/business_context.txt`** describes what's normal vs hostile per host; both backends inject it into their prompts (bridge: `SOC_CONTEXT_FILE` env var). Deleting it degrades gracefully.
+- **`Backend script/dataset/`**: labeled Wazuh+Sysmon captures from a Windows lab (mimikatz, lsass, ps_enco, iwr, benign, baseline_idle), OpenSearch export format (`hits.hits[]._source`) — `send_alerts.py` unwraps this shape automatically.
 - **`Backend script/alerts.json`**: 20 sample Wazuh-format alerts across the severity range for demos.

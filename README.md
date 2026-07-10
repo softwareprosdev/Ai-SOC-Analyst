@@ -14,7 +14,21 @@
 
 SOC teams drown in alerts; tier-1 triage is repetitive, latency-sensitive, and mostly pattern recognition — exactly what an LLM is good at, and exactly the data you don't want to ship to a third-party API. This project (built as my MSc dissertation) explores whether a fully-local LLM can perform credible first-pass triage: classify the event, assess risk, recommend response steps, and map it to MITRE ATT&CK — in seconds, on commodity hardware.
 
+## Two analysis modes
+
+**Real-time triage console** (`SOC-py-backend.py`) — alerts stream in over UDP and each one gets an instant, structured verdict on a live dashboard. Optimised for latency and feed UX.
+
+**Batch incident analysis** (`SOC-batch-analyst.py`) — a whole telemetry window (50+ Sysmon/Windows audit events) is normalized, categorized by kill-chain stage, and analyzed in a *single* LLM pass that reconstructs the attack chronologically — producing a full incident report: attack narrative, investigation guide (blast radius / hunt queries / next steps), MITRE sub-technique mappings with per-event justifications, IOCs, and a remediation playbook. The dashboard renders these reports natively.
+
+The repo ships **labeled attack datasets** captured from a real Wazuh + Sysmon Windows lab for evaluating both modes: `mimikatz`, `lsass` memory dumping, encoded PowerShell (`ps_enco`), remote payload ingress (`iwr`), plus `benign` and `baseline_idle` control sets.
+
+![Batch incident report — the mimikatz dataset triaged in one pass](docs/incident-report.png)
+
 ## Engineering highlights
+
+- **Grounded, hallucination-checked output.** The batch analyst builds a telemetry inventory (hosts, users, external IPs, file writes actually seen in the logs) and the prompt's grounding rules require every reported IOC to appear in it — then the output is *post-hoc sanitized* anyway: any IP or asset the model invented is dropped before broadcast.
+- **Business-context-aware triage.** A per-environment context document (`business_context.txt`) teaches the model what is normal on each host — "PowerShell is this platform team's standard shell" — so it distinguishes an admin running `Get-Process` from an attacker running an encoded downloader. Both modes inject it.
+- **LLM JSON repair pipeline.** Small quantized models emit imperfect JSON (unescaped Windows-path backslashes, trailing commas, unescaped inner quotes). A progressive repair parser recovers instead of discarding the analysis.
 
 - **Two-phase streaming.** LLM inference takes ~7–8 s; an analyst console can't freeze for that. Alerts are broadcast to the UI the instant they arrive (`analysis_status: "analyzing"`), and the verdict streams in as a second message matched by alert id. The console always feels live.
 - **Schema-constrained LLM output.** Ollama is called with a JSON schema (`format=`), so the model is *forced* to return a machine-readable verdict — `verdict`, `summary`, `risk`, `false_positive_likelihood`, `recommended_actions`, `mitre_techniques` — instead of free text that a UI can't act on. A parse-failure fallback degrades gracefully.
@@ -72,13 +86,20 @@ npm run dev
 
 Open the dev URL and press **Connect** (defaults to `localhost:8765`).
 
-**4. Alerts** — point Wazuh's syslog output at UDP `5140`, or replay the 20 bundled sample alerts:
+**4. Alerts** — point Wazuh's syslog output at UDP `5140`, or replay bundled data:
 
 ```bash
 cd "Backend script"
-python3 send_alerts.py                      # full range, 3s apart
-python3 send_alerts.py --delay 1 --shuffle  # faster, random order
-python3 send_alerts.py --count 5 --loop     # subset on repeat
+python3 send_alerts.py                                # 20 varied sample alerts, 3s apart
+python3 send_alerts.py --file dataset/mimikatz.json   # replay a real attack capture
+python3 send_alerts.py --delay 1 --shuffle --loop     # continuous demo
+```
+
+**Batch mode** — instead of step 2, run the batch analyst against a labeled dataset; the report appears on the dashboard when analysis completes:
+
+```bash
+cd "Backend script"
+python3 SOC-batch-analyst.py dataset/lsass.json       # or mimikatz / ps_enco / iwr / benign / baseline_idle
 ```
 
 ## WebSocket protocol
@@ -89,6 +110,7 @@ python3 send_alerts.py --count 5 --loop     # subset on repeat
 | `history` | `{ alerts: [record…] }` | replay of recent alerts on connect |
 | `alert` | `{ alert: record }` | phase 1 — instant, `analysis_status: "analyzing"` |
 | `analysis` | `{ id, status, analysis, analysis_ms }` | phase 2 — the LLM verdict, matched by id |
+| `batch_analysis` | `{ batch_id, analysis, alert_count, … }` | full incident report from the batch analyst |
 
 Bridge configuration is environment-driven: `SOC_UDP_PORT` (5140), `SOC_WS_PORT` (8765), `SOC_MODEL` (llama3), `SOC_MIN_LEVEL` (1), `SOC_BLOCK_LEVEL` (6), `SOC_HISTORY_SIZE` (200), `SOC_LLM_WORKERS` (1).
 
@@ -102,9 +124,9 @@ Measured on an 8B quantized llama3 (`q4_K_M`) on a consumer Mac:
 
 ## Roadmap
 
-- Alert correlation — feed the LLM related recent alerts from the same source for multi-stage attack detection
+- Streaming correlation — trigger a batch-style incident report automatically when the live feed sees related alerts from one source
 - Real response integration (firewall API instead of the simulated blocklist)
-- Side-by-side model benchmarking (llama3 vs mistral-nemo) with a labeled verdict set
+- Side-by-side model benchmarking (llama3 vs mistral-nemo) scored against the labeled datasets
 - Analyst feedback loop — thumbs-up/down on verdicts to build an evaluation dataset
 
 ## License
